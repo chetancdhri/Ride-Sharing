@@ -1,0 +1,43 @@
+server:
+  port: 8082
+spring:
+  application:
+    name: pricing-service
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 500ms
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+    consumer:
+      group-id: pricing-service
+      auto-offset-reset: latest   # surge only cares about recent signal; skip history on first start
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+
+pricing:
+  currency: USD
+  quote-ttl: 2m
+  road-factor: 1.3
+  rates:
+    CAR:  { base-fare: 2.50, per-km: 1.20, per-minute: 0.25, minimum-fare: 6.00, avg-speed-kmh: 28 }
+    BIKE: { base-fare: 1.50, per-km: 0.60, per-minute: 0.10, minimum-fare: 3.00, avg-speed-kmh: 20 }
+  surge:
+    zone-precision: 5
+    demand-window: 5m
+    supply-window: 2m
+    min-demand: 3
+    sensitivity: 0.5
+    max-multiplier: 3.0
+    smoothing: 0.5
+    recompute-interval: PT10S  # ISO-8601: @Scheduled does not parse "10s"
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics

@@ -1,0 +1,24 @@
+package com.rideshare.trip;
+
+import com.rideshare.common.kafka.KafkaPlatformConfig;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+
+import java.time.Clock;
+
+@SpringBootApplication
+@ConfigurationPropertiesScan
+@Import(KafkaPlatformConfig.class)
+public class TripServiceApplication {
+    public static void main(String[] args) {
+        SpringApplication.run(TripServiceApplication.class, args);
+    }
+
+    @Bean
+    Clock clock() {
+        return Clock.systemUTC();
+    }
+}

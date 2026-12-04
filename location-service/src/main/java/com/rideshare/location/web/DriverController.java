@@ -1,0 +1,66 @@
+package com.rideshare.location.web;
+
+import com.rideshare.common.events.DriverStatus;
+import com.rideshare.location.domain.LocationService;
+import com.rideshare.location.domain.NearbyDriver;
+import com.rideshare.proto.location.VehicleType;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.NotNull;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+
+/** Public API used by driver apps (location pings, going online/offline) and ops tooling. */
+@RestController
+@RequestMapping("/api/v1/drivers")
+public class DriverController {
+
+    private final LocationService locationService;
+
+    public DriverController(LocationService locationService) {
+        this.locationService = locationService;
+    }
+
+    public record LocationUpdate(
+            @NotNull @DecimalMin("-90") @DecimalMax("90") Double latitude,
+            @NotNull @DecimalMin("-180") @DecimalMax("180") Double longitude,
+            @NotNull VehicleType vehicleType,
+            @DecimalMin("1.0") @DecimalMax("5.0") Double rating) {
+    }
+
+    public record StatusUpdate(@NotNull DriverStatus status) {
+    }
+
+    @PutMapping("/{driverId}/location")
+    public java.util.Map<String, Object> updateLocation(@PathVariable String driverId,
+                                                        @Valid @RequestBody LocationUpdate body) {
+        DriverStatus status = locationService.updateLocation(driverId, body.vehicleType(),
+                body.latitude(), body.longitude(), body.rating());
+        return java.util.Map.of("driverId", driverId, "status", status);
+    }
+
+    @PutMapping("/{driverId}/status")
+    public ResponseEntity<Void> updateStatus(@PathVariable String driverId, @Valid @RequestBody StatusUpdate body) {
+        return locationService.setStatus(driverId, body.status())
+                ? ResponseEntity.noContent().build()
+                : ResponseEntity.notFound().build();
+    }
+
+    @GetMapping("/nearby")
+    public List<NearbyDriver> nearby(@RequestParam double lat, @RequestParam double lon,
+                                     @RequestParam(defaultValue = "3") double radiusKm,
+                                     @RequestParam(defaultValue = "CAR") VehicleType vehicleType,
+                                     @RequestParam(defaultValue = "10") int limit) {
+        return locationService.findNearby(lat, lon, radiusKm, vehicleType, limit);
+    }
+
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ProblemDetail badRequest(IllegalArgumentException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());
+    }
+}

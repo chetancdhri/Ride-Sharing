@@ -1,0 +1,42 @@
+syntax = "proto3";
+
+package rideshare.location.v1;
+
+option java_multiple_files = true;
+option java_package = "com.rideshare.proto.location";
+option java_outer_classname = "LocationProto";
+
+// Low-latency, internal-only API used by matching-service on the hot path.
+// Exposed over gRPC (binary, HTTP/2, deadlines) rather than REST.
+service LocationService {
+  // Returns AVAILABLE drivers of the given vehicle type within radius_km,
+  // nearest first. Drivers whose last heartbeat is stale are excluded.
+  rpc FindNearbyDrivers(NearbyDriversRequest) returns (NearbyDriversResponse);
+}
+
+enum VehicleType {
+  VEHICLE_TYPE_UNSPECIFIED = 0;
+  CAR = 1;   // rides
+  BIKE = 2;  // food-delivery couriers
+}
+
+message NearbyDriversRequest {
+  double latitude = 1;
+  double longitude = 2;
+  double radius_km = 3;
+  int32 limit = 4;
+  VehicleType vehicle_type = 5;
+}
+
+message NearbyDriver {
+  string driver_id = 1;
+  double latitude = 2;
+  double longitude = 3;
+  double distance_km = 4;
+  double rating = 5;
+  VehicleType vehicle_type = 6;
+}
+
+message NearbyDriversResponse {
+  repeated NearbyDriver drivers = 1;
+}

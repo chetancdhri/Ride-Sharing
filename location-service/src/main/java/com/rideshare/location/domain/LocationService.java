@@ -1,0 +1,104 @@
+package com.rideshare.location.domain;
+
+import com.rideshare.common.events.DriverLocationUpdatedEvent;
+import com.rideshare.common.events.DriverStatus;
+import com.rideshare.common.events.Topics;
+import com.rideshare.common.geo.GeoUtils;
+import com.rideshare.common.kafka.EventJson;
+import com.rideshare.proto.location.VehicleType;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+
+import java.time.Clock;
+import java.util.List;
+import java.util.UUID;
+
+@Service
+public class LocationService {
+
+    private static final Logger log = LoggerFactory.getLogger(LocationService.class);
+
+    private final DriverGeoRepository repository;
+    private final KafkaTemplate<String, String> kafka;
+    private final Clock clock;
+
+    public LocationService(DriverGeoRepository repository, KafkaTemplate<String, String> kafka, Clock clock) {
+        this.repository = repository;
+        this.kafka = kafka;
+        this.clock = clock;
+    }
+
+    public DriverStatus updateLocation(String driverId, VehicleType type, double lat, double lon, Double rating) {
+        GeoUtils.validate(lat, lon);
+        requireIndexedType(type);
+        DriverStatus status = repository.updateLocation(driverId, type, lat, lon, rating);
+        publishLocation(driverId, type, status, lat, lon);
+        return status;
+    }
+
+    /** Status changes are published too, so pricing sees supply drop the moment a driver is booked. */
+    public boolean setStatus(String driverId, DriverStatus status) {
+        var snapshot = repository.setStatus(driverId, status);
+        snapshot.ifPresent(d -> publishLocation(driverId, d.vehicleType(), status, d.latitude(), d.longitude()));
+        return snapshot.isPresent();
+    }
+
+    public DriverGeoRepository.TransitionResult assignTrip(String driverId, String tripId) {
+        var result = repository.assignTrip(driverId, tripId);
+        if (result == DriverGeoRepository.TransitionResult.APPLIED) {
+            repository.snapshot(driverId).ifPresent(d ->
+                    publishLocation(driverId, d.vehicleType(), DriverStatus.BUSY, d.latitude(), d.longitude()));
+        }
+        return result;
+    }
+
+    public DriverGeoRepository.TransitionResult releaseTrip(String driverId, String tripId) {
+        var result = repository.releaseTrip(driverId, tripId);
+        if (result == DriverGeoRepository.TransitionResult.APPLIED) {
+            repository.snapshot(driverId).ifPresent(d ->
+                    publishLocation(driverId, d.vehicleType(), DriverStatus.AVAILABLE, d.latitude(), d.longitude()));
+        }
+        return result;
+    }
+
+    public List<NearbyDriver> findNearby(double lat, double lon, double radiusKm, VehicleType type, int limit) {
+        GeoUtils.validate(lat, lon);
+        requireIndexedType(type);
+        if (radiusKm <= 0 || limit <= 0) {
+            throw new IllegalArgumentException("radiusKm and limit must be positive");
+        }
+        return repository.findNearby(lat, lon, radiusKm, type, limit);
+    }
+
+    @Scheduled(fixedDelayString = "${location.eviction-interval:PT15S}")
+    public void evictStaleDrivers() {
+        int evicted = repository.evictStale();
+        if (evicted > 0) {
+            log.info("Evicted {} stale drivers from geo index", evicted);
+        }
+    }
+
+    /**
+     * Location pings are the supply signal for surge pricing. Publishing is fire-and-forget:
+     * losing one ping is harmless because the next one arrives seconds later.
+     */
+    private void publishLocation(String driverId, VehicleType type, DriverStatus status, double lat, double lon) {
+        var event = new DriverLocationUpdatedEvent(UUID.randomUUID().toString(), clock.instant(),
+                driverId, type, status, lat, lon);
+        kafka.send(Topics.DRIVER_LOCATION, driverId, EventJson.write(event))
+                .whenComplete((r, ex) -> {
+                    if (ex != null) {
+                        log.warn("Failed to publish location for driver {}: {}", driverId, ex.getMessage());
+                    }
+                });
+    }
+
+    private static void requireIndexedType(VehicleType type) {
+        if (type == null || type == VehicleType.VEHICLE_TYPE_UNSPECIFIED || type == VehicleType.UNRECOGNIZED) {
+            throw new IllegalArgumentException("vehicleType must be CAR or BIKE");
+        }
+    }
+}

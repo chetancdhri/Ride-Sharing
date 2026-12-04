@@ -1,0 +1,61 @@
+# docker compose up --build    then    ./scripts/demo.sh
+services:
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
+  kafka:
+    image: apache/kafka:3.8.0
+    ports: ["9092:9092"]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 5s
+      retries: 20
+
+  location-service:
+    build: { context: ., args: { SERVICE: location-service } }
+    ports: ["8081:8081", "9090:9090"]
+    environment: &infra
+      REDIS_HOST: redis
+      KAFKA_BOOTSTRAP: kafka:9092
+    depends_on: &deps
+      redis: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+
+  pricing-service:
+    build: { context: ., args: { SERVICE: pricing-service } }
+    ports: ["8082:8082"]
+    environment: *infra
+    depends_on: *deps
+
+  matching-service:
+    build: { context: ., args: { SERVICE: matching-service } }
+    ports: ["8083:8083"]
+    environment:
+      <<: *infra
+      LOCATION_GRPC_TARGET: dns:///location-service:9090
+    depends_on: *deps
+
+  trip-service:
+    build: { context: ., args: { SERVICE: trip-service } }
+    ports: ["8080:8080"]
+    environment:
+      <<: *infra
+      PRICING_URL: http://pricing-service:8082
+    depends_on: *deps

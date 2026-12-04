@@ -1,0 +1,133 @@
+package com.rideshare.location.domain;
+
+import com.rideshare.location.config.LocationProperties;
+import com.rideshare.location.domain.DriverGeoRepository.TransitionResult;
+import com.rideshare.proto.location.VehicleType;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
+import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
+import org.springframework.data.redis.core.StringRedisTemplate;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+/**
+ * Runs against a real Redis (GEO commands and Lua cannot be meaningfully mocked).
+ * Uses database 15 of REDIS_HOST:REDIS_PORT (default localhost:6379) and is skipped if none is reachable.
+ */
+class DriverGeoRepositoryRedisTest {
+
+    private LettuceConnectionFactory factory;
+    private StringRedisTemplate redis;
+    private DriverGeoRepository repo;
+    private final MutableClock clock = new MutableClock(Instant.parse("2026-01-01T12:00:00Z"));
+
+    @BeforeEach
+    void setUp() {
+        var cfg = new RedisStandaloneConfiguration(System.getenv().getOrDefault("REDIS_HOST", "localhost"),
+                Integer.parseInt(System.getenv().getOrDefault("REDIS_PORT", "6379")));
+        cfg.setDatabase(15);
+        factory = new LettuceConnectionFactory(cfg);
+        factory.afterPropertiesSet();
+        redis = new StringRedisTemplate(factory);
+        try {
+            redis.getConnectionFactory().getConnection().ping();
+        } catch (Exception e) {
+            factory.destroy();
+            assumeTrue(false, "Redis not reachable, skipping: " + e.getMessage());
+        }
+        redis.getConnectionFactory().getConnection().serverCommands().flushDb();
+        repo = new DriverGeoRepository(redis, new LocationProperties(Duration.ofSeconds(60), 25, 50, 9090), clock);
+    }
+
+    @AfterEach
+    void tearDown() {
+        if (factory != null) factory.destroy();
+    }
+
+    private java.util.List<String> nearbyIds(VehicleType type) {
+        return repo.findNearby(12.975, 77.606, 5, type, 10).stream().map(NearbyDriver::driverId).toList();
+    }
+
+    @Test
+    void returnsNearestAvailableDriversFirstWithinRadius() {
+        repo.updateLocation("far", VehicleType.CAR, 12.9950, 77.6300, 4.8);   // ~3.4 km
+        repo.updateLocation("near", VehicleType.CAR, 12.9760, 77.6070, 4.2);  // ~150 m
+        repo.updateLocation("bike", VehicleType.BIKE, 12.9755, 77.6065, 4.9);
+        repo.updateLocation("outside", VehicleType.CAR, 13.10, 77.70, 5.0);   // ~17 km
+
+        assertThat(nearbyIds(VehicleType.CAR)).containsExactly("near", "far");
+        assertThat(nearbyIds(VehicleType.BIKE)).containsExactly("bike");
+    }
+
+    @Test
+    void staleDriversAreFilteredAndEvicted() {
+        repo.updateLocation("d1", VehicleType.CAR, 12.976, 77.607, null);
+        clock.advance(Duration.ofSeconds(61));
+        assertThat(nearbyIds(VehicleType.CAR)).isEmpty();
+        assertThat(repo.evictStale()).isEqualTo(1);
+        assertThat(redis.opsForZSet().size("drivers:geo:CAR")).isZero();
+    }
+
+    @Test
+    void busyDriverIsNotReAddedByLocationPings() {
+        repo.updateLocation("d1", VehicleType.CAR, 12.976, 77.607, null);
+        assertThat(repo.assignTrip("d1", "t1")).isEqualTo(TransitionResult.APPLIED);
+        repo.updateLocation("d1", VehicleType.CAR, 12.977, 77.608, null); // still driving to pickup
+        assertThat(nearbyIds(VehicleType.CAR)).isEmpty();
+    }
+
+    @Test
+    void endedBeforeMatchedLeavesDriverAvailable() {
+        repo.updateLocation("d1", VehicleType.CAR, 12.976, 77.607, null);
+        // Reordered delivery: trip.ended(t1) is processed before ride.matched(t1)
+        assertThat(repo.releaseTrip("d1", "t1")).isEqualTo(TransitionResult.APPLIED);
+        assertThat(repo.assignTrip("d1", "t1")).isEqualTo(TransitionResult.STALE);
+        assertThat(nearbyIds(VehicleType.CAR)).containsExactly("d1");
+    }
+
+    @Test
+    void lateEndOfOldTripDoesNotFreeDriverOnNewTrip() {
+        repo.updateLocation("d1", VehicleType.CAR, 12.976, 77.607, null);
+        repo.assignTrip("d1", "t1");
+        repo.releaseTrip("d1", "t1");
+        repo.assignTrip("d1", "t2");
+        // Redelivered / late trip.ended for t1 must not free a driver who is now on t2
+        assertThat(repo.releaseTrip("d1", "t1")).isEqualTo(TransitionResult.STALE);
+        assertThat(nearbyIds(VehicleType.CAR)).isEmpty();
+    }
+
+    static final class MutableClock extends Clock {
+        private Instant now;
+
+        MutableClock(Instant now) {
+            this.now = now;
+        }
+
+        void advance(Duration d) {
+            now = now.plus(d);
+        }
+
+        @Override
+        public ZoneOffset getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(java.time.ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return now;
+        }
+    }
+}

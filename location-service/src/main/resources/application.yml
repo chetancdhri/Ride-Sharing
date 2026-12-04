@@ -1,0 +1,36 @@
+server:
+  port: 8081
+spring:
+  application:
+    name: location-service
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 500ms
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: 1          # location pings are high-volume and loss-tolerant
+      properties:
+        linger.ms: 5
+    consumer:
+      group-id: location-service
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+
+location:
+  heartbeat-ttl: 60s
+  eviction-interval: PT15S   # ISO-8601: @Scheduled does not parse "15s"
+  max-radius-km: 25
+  max-results: 50
+  grpc-port: ${GRPC_PORT:9090}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics

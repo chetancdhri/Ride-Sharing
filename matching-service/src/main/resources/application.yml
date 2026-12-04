@@ -1,0 +1,74 @@
+server:
+  port: 8083
+spring:
+  application:
+    name: matching-service
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 500ms
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      properties:
+        enable.idempotence: true
+    consumer:
+      group-id: matching-service
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+
+matching:
+  search-radii-km: [2, 5, 10]
+  candidate-limit: 10
+  lock-ttl: 120s
+  rating-weight: 1.0
+  eta-speed-kmh: 25
+  location-target: ${LOCATION_GRPC_TARGET:dns:///localhost:9090}
+  location-deadline: 800ms
+  listener-concurrency: 3
+
+resilience4j:
+  circuitbreaker:
+    instances:
+      location:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 20
+        minimum-number-of-calls: 10
+        failure-rate-threshold: 50          # open when >= 50% of last 20 calls failed
+        slow-call-duration-threshold: 500ms
+        slow-call-rate-threshold: 80        # ... or when 80% are slow (brown-out)
+        wait-duration-in-open-state: 10s
+        permitted-number-of-calls-in-half-open-state: 3
+        automatic-transition-from-open-to-half-open-enabled: true
+        record-failure-predicate: com.rideshare.matching.client.GrpcTransientFailure
+        register-health-indicator: true
+        allow-health-indicator-to-fail: false  # an open breaker must not get this pod restarted
+  retry:
+    instances:
+      location:
+        max-attempts: 3
+        wait-duration: 100ms
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2
+        enable-randomized-wait: true
+        randomized-wait-factor: 0.5
+        retry-exception-predicate: com.rideshare.matching.client.GrpcTransientFailure
+        ignore-exceptions:
+          - io.github.resilience4j.circuitbreaker.CallNotPermittedException
+
+management:
+  health:
+    circuitbreakers:
+      enabled: true
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,circuitbreakers,circuitbreakerevents,retries
+  endpoint:
+    health:
+      show-details: always
