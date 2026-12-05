@@ -1,6 +1,6 @@
 package com.rideshare.pricing.domain;
 
-import com.rideshare.common.geo.GeoUtils;
+import com.rideshare.common.geo.ServiceArea;
 import com.rideshare.pricing.config.PricingProperties;
 import com.rideshare.pricing.routing.Route;
 import com.rideshare.pricing.routing.RouteService;
@@ -35,8 +35,7 @@ public class QuoteService {
     }
 
     public Quote quote(VehicleType type, double pickupLat, double pickupLon, double dropoffLat, double dropoffLon) {
-        GeoUtils.validate(pickupLat, pickupLon);
-        GeoUtils.validate(dropoffLat, dropoffLon);
+        ServiceArea.checkRide(pickupLat, pickupLon, dropoffLat, dropoffLon);
         // Surge is priced at the pickup zone: that is where the driver shortage is.
         String zone = surgeEngine.zoneOf(type, pickupLat, pickupLon);
         double surge = surgeEngine.currentMultiplier(zone);

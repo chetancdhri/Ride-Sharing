@@ -36,6 +36,9 @@ export default defineConfig({
       '/api/v1/drivers': svc(8081),
       '/api/v1/pricing': svc(8082),
       '/api/v1/routes': svc(8082),
+      '/api/v1/places': svc(8082),
+      // Demo only: the fleet simulator's endpoint for bringing drivers to a pickup that has none.
+      '/sim': { ...svc(8090), rewrite: (p: string) => p.replace(/^\/sim/, '') },
       '/svc/trip': actuator('trip', 8080),
       '/svc/location': actuator('location', 8081),
       '/svc/pricing': actuator('pricing', 8082),

@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import { Polyline, Rectangle, Tooltip } from 'react-leaflet';
 import { api, type BreakerState, type GeoPoint, type ServiceName, type VehicleType } from '../shared/api';
-import { MapBase } from '../shared/MapBase';
+import { FlyTo, MapBase } from '../shared/MapBase';
 import { driverColor, driverIcon } from '../shared/icons';
 import { STATUS, SURGE_MAX, SURGE_RAMP, surgeColor } from '../shared/colors';
 import { DriverStatusPill, Legend, Segmented, TripStatusPill } from '../shared/ui';
-import { PLACES, fmtMoney, fmtTime, geohashBounds, offset, placeName } from '../shared/geo';
+import { INDIA_CENTER, INDIA_ZOOM, fmtMoney, fmtTime, geohashBounds, offset, placeName } from '../shared/geo';
 import { usePoll } from '../shared/hooks';
 import { MovingMarker, useRoute } from '../shared/route';
 import { VEHICLES, vehicle } from '../shared/vehicles';
@@ -19,7 +19,9 @@ const SERVICES: { name: ServiceName; label: string; breaker?: string; role: stri
 
 export default function AdminApp() {
   const [type, setType] = useState<VehicleType>('AUTO');
-  const [spikeAt, setSpikeAt] = useState(PLACES[0].label!);
+  const { data: cities } = usePoll(() => api.cities(), 600_000);
+  const [spikeAt, setSpikeAt] = useState('Bengaluru');
+  const [view, setView] = useState('All India');
   const [spikeMsg, setSpikeMsg] = useState<string>();
 
   const { data: drivers } = usePoll(() => api.drivers(), 2000);
@@ -47,7 +49,9 @@ export default function AdminApp() {
   const peak = typeZones.reduce((m, z) => Math.max(m, z.surgeMultiplier), 1);
 
   const spike = async () => {
-    const center = PLACES.find((p) => p.label === spikeAt)!;
+    const center = cities?.find((c) => c.name === spikeAt);
+    if (!center) return;
+    await api.bringDrivers(center); // demo: make sure there are drivers there to dispatch
     const results = await Promise.allSettled(Array.from({ length: 12 }, (_, i) => api.requestTrip({
       riderId: `spike-${Date.now().toString(36)}-${i}`,
       vehicleType: type,
@@ -100,11 +104,18 @@ export default function AdminApp() {
         <div className="a-grid">
           <div className="a-card a-mapcard">
             <div className="a-map-head">
-              <h2>Live map · Bengaluru</h2>
+              <h2>Live map ·{' '}
+                <select className="a-select a-view" value={view} onChange={(e) => setView(e.target.value)}>
+                  <option>All India</option>
+                  {cities?.map((c) => <option key={c.name} value={c.name}>{c.name} ({live.filter((d) => haversine(d, c) < 30).length})</option>)}
+                </select>
+              </h2>
               <Segmented value={type} onChange={setType} options={VEHICLES.map((v) => ({ value: v.type, label: v.name }))} />
             </div>
             <div className="a-map">
-              <MapBase zoom={12}>
+              <MapBase>
+                <FlyTo target={view === 'All India' ? INDIA_CENTER : cities?.find((c) => c.name === view)}
+                       zoom={view === 'All India' ? INDIA_ZOOM : 12} />
                 {typeZones.map((z) => (
                   <Rectangle key={z.zone} bounds={geohashBounds(z.geohash)}
                              pathOptions={{ color: surgeColor(z.surgeMultiplier), weight: 1, fillColor: surgeColor(z.surgeMultiplier), fillOpacity: z.surgeMultiplier > 1 ? 0.45 : 0.12 }}>
@@ -145,7 +156,7 @@ export default function AdminApp() {
               <p className="muted small">Fire 12 {vehicle(type).name} requests around one place to watch dispatch and peak pricing react.</p>
               <div className="row gap">
                 <select className="a-select" value={spikeAt} onChange={(e) => setSpikeAt(e.target.value)}>
-                  {PLACES.map((p) => <option key={p.label!}>{p.label}</option>)}
+                  {cities?.map((c) => <option key={c.name} value={c.name}>{c.name}, {c.state}</option>)}
                 </select>
                 <button className="a-btn" onClick={spike}>Demand spike ×12</button>
               </div>
@@ -265,3 +276,10 @@ function TripRoute({ from, to }: { from: GeoPoint; to: GeoPoint }) {
   return <Polyline positions={route.points} interactive={false}
                    pathOptions={{ color: '#191919', weight: 3, opacity: 0.35, dashArray: route.source === 'road' ? undefined : '4 6' }} />;
 }
+
+const haversine = (d: { latitude: number; longitude: number }, c: { lat: number; lon: number }) => {
+  const r = Math.PI / 180;
+  const h = Math.sin(((c.lat - d.latitude) * r) / 2) ** 2
+    + Math.cos(d.latitude * r) * Math.cos(c.lat * r) * Math.sin(((c.lon - d.longitude) * r) / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.sqrt(h));
+};

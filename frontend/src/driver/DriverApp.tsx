@@ -3,9 +3,11 @@ import { Marker, Tooltip } from 'react-leaflet';
 import { api, type GeoPoint, type Trip, type VehicleType } from '../shared/api';
 import { FitTo, MapBase, MapClick } from '../shared/MapBase';
 import { driverIcon, stopIcon } from '../shared/icons';
-import { PLACES, fmtKm, fmtMoney, haversineKm, placeName } from '../shared/geo';
+import { fmtKm, fmtMoney, haversineKm, inIndia, placeName } from '../shared/geo';
+import { PlaceSearch, describe, useAddress } from '../shared/places';
 import { useLocalStorage, usePoll } from '../shared/hooks';
-import { MovingMarker, RouteLine, metres, pointAlong, useGps, useRoute } from '../shared/route';
+import { MovingMarker, RouteLine, currentPosition, metres, pointAlong, useGps, useRoute } from '../shared/route';
+import { Circle } from 'react-leaflet';
 import { NumberPlate, VEHICLES, VehicleArt, vehicle } from '../shared/vehicles';
 
 interface Profile {
@@ -26,7 +28,15 @@ function Onboarding({ onDone }: { onDone: (p: Profile) => void }) {
   const [phone, setPhone] = useState('');
   const [type, setType] = useState<VehicleType>('AUTO');
   const [plate, setPlate] = useState('');
-  const [start, setStart] = useState(PLACES[0].label!);
+  const [start, setStart] = useState<GeoPoint | null>(null);
+  const [locating, setLocating] = useState(false);
+  const locate = async () => {
+    setLocating(true);
+    setError(undefined);
+    try { setStart(await describe(await currentPosition())); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setLocating(false); }
+  };
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
 
@@ -35,12 +45,13 @@ function Onboarding({ onDone }: { onDone: (p: Profile) => void }) {
     const number = plate.trim().toUpperCase().replace(/\s+/g, ' ');
     if (name.trim().length < 2) return setError('Please enter your full name.');
     if (!/^[6-9]\d{9}$/.test(phone)) return setError('Enter a valid 10-digit Indian mobile number.');
-    if (!PLATE.test(number)) return setError('Enter the registration number like KA 01 AB 1234.');
+    if (!PLATE.test(number)) return setError('Enter the registration number like MH 12 AB 1234.');
+    if (!start) return setError('Choose where you start your shift: search your area or use your location.');
+    if (!inIndia(start)) return setError('Safar operates within India only.');
     const p: Profile = { id: `partner-${phone}`, name: name.trim(), phone, vehicleType: type, vehicleNumber: number, rating: 4.8 };
     setBusy(true);
     try {
-      const at = PLACES.find((x) => x.label === start)!;
-      await api.ping(p.id, at, p.vehicleType, { name: p.name, vehicleNumber: p.vehicleNumber, rating: p.rating });
+      await api.ping(p.id, start, p.vehicleType, { name: p.name, vehicleNumber: p.vehicleNumber, rating: p.rating });
       await api.setStatus(p.id, 'OFFLINE'); // registered, but starts off duty
       onDone(p);
     } catch (err) {
@@ -72,13 +83,15 @@ function Onboarding({ onDone }: { onDone: (p: Profile) => void }) {
           ))}
         </div>
         <label>Vehicle registration number
-          <input value={plate} onChange={(e) => setPlate(e.target.value.toUpperCase())} placeholder="KA 01 AB 1234" />
+          <input value={plate} onChange={(e) => setPlate(e.target.value.toUpperCase())} placeholder="MH 12 AB 1234" />
         </label>
-        <label>Start your shift near
-          <select value={start} onChange={(e) => setStart(e.target.value)}>
-            {PLACES.map((p) => <option key={p.label!}>{p.label}</option>)}
-          </select>
-        </label>
+        <div className="d-label">Start your shift at</div>
+        <div className="d-place">
+          <PlaceSearch value={start} placeholder="Your area, city or a landmark, anywhere in India" onPick={setStart} />
+        </div>
+        <button type="button" className="d-link" onClick={locate} disabled={locating}>
+          ◎ {locating ? 'Finding you…' : 'Use my current location'}
+        </button>
         {error && <p className="d-error">{error}</p>}
         <button className="d-primary" disabled={busy}>{busy ? 'Registering…' : 'Start earning'}</button>
         <p className="d-fine">Demo app: no OTP login or document checks. Your details stay in this browser and the local backend.</p>
@@ -150,6 +163,7 @@ function Dashboard({ profile, onLogout }: { profile: Profile; onLogout: () => vo
     await api.setStatus(profile.id, on ? 'AVAILABLE' : 'OFFLINE');
   });
 
+  const here = useAddress(pos);
   const atPickup = current && pos ? haversineKm(pos, current.pickup) < 0.1 : false;
   const atDrop = current && pos ? haversineKm(pos, current.dropoff) < 0.1 : false;
   const target = current?.status === 'IN_PROGRESS' ? current.dropoff : current?.pickup;
@@ -200,6 +214,8 @@ function Dashboard({ profile, onLogout }: { profile: Profile; onLogout: () => vo
           {current && <RouteLine points={nav.ahead} color="#ffc61a" estimated={nav.route?.source !== 'road'} weight={6} />}
           {current && <Marker position={[current.pickup.lat, current.pickup.lon]} icon={stopIcon('pickup')}><Tooltip>Pickup · {placeName(current.pickup)}</Tooltip></Marker>}
           {current?.status === 'IN_PROGRESS' && <Marker position={[current.dropoff.lat, current.dropoff.lon]} icon={stopIcon('drop')}><Tooltip>Drop · {placeName(current.dropoff)}</Tooltip></Marker>}
+          {gpsOn && gps.fix && <Circle center={[gps.fix.lat, gps.fix.lon]} radius={gps.fix.accuracy}
+                                        pathOptions={{ color: '#3b82f6', weight: 1, fillOpacity: 0.12 }} />}
           {pos && <MovingMarker position={[pos.lat, pos.lon]} zIndexOffset={1000} duration={gpsPos ? 800 : 1500}
                                 icon={driverIcon(profile.vehicleType, onDuty ? '#191919' : '#8a8a8a', true)}><Tooltip>You</Tooltip></MovingMarker>}
         </MapBase>
@@ -233,8 +249,8 @@ function Dashboard({ profile, onLogout }: { profile: Profile; onLogout: () => vo
           <div className="d-card">
             <div className="d-kicker">{current.status === 'IN_PROGRESS' ? 'Ride in progress' : 'New ride · go to pickup'}</div>
             <div className="d-trip">
-              <div className="d-leg"><span className="d-dot pickup" /><div><small>PICKUP</small>{placeName(current.pickup)}</div></div>
-              <div className="d-leg"><span className="d-dot drop" /><div><small>DROP</small>{placeName(current.dropoff)}</div></div>
+              <div className="d-leg"><span className="d-dot pickup" /><div><small>PICKUP</small>{placeName(current.pickup)}{current.pickup.address && <em className="d-addr">{current.pickup.address}</em>}</div></div>
+              <div className="d-leg"><span className="d-dot drop" /><div><small>DROP</small>{placeName(current.dropoff)}{current.dropoff.address && <em className="d-addr">{current.dropoff.address}</em>}</div></div>
             </div>
             <div className="d-facts">
               <div><small>Fare</small><b>{fmtMoney(current.fare.totalFare)}</b></div>
@@ -280,7 +296,7 @@ function Dashboard({ profile, onLogout }: { profile: Profile; onLogout: () => vo
             {onDuty ? (
               <div className="d-waiting"><span className="d-radar" /><div>
                 <h2>You're online</h2>
-                <p className="d-muted">Looking for {v.name} rides near {pos ? placeName(pos) : 'you'}…</p>
+                <p className="d-muted">Looking for {v.name} rides near {here ? placeName(here) : 'you'}…</p>
               </div></div>
             ) : (
               <div><h2>You're off duty</h2><p className="d-muted">Go on duty to start getting ride requests.</p>
@@ -330,8 +346,8 @@ function RideRequest({ trip, pos, busy, error, onAccept, onDecline }: {
         </svg>
       </div>
       <div className="d-trip">
-        <div className="d-leg"><span className="d-dot pickup" /><div><small>PICKUP · {fmtKm(toPickup)} away</small>{placeName(trip.pickup)}</div></div>
-        <div className="d-leg"><span className="d-dot drop" /><div><small>DROP</small>{placeName(trip.dropoff)}</div></div>
+        <div className="d-leg"><span className="d-dot pickup" /><div><small>PICKUP · {fmtKm(toPickup)} away</small>{placeName(trip.pickup)}{trip.pickup.address && <em className="d-addr">{trip.pickup.address}</em>}</div></div>
+        <div className="d-leg"><span className="d-dot drop" /><div><small>DROP</small>{placeName(trip.dropoff)}{trip.dropoff.address && <em className="d-addr">{trip.dropoff.address}</em>}</div></div>
       </div>
       <div className="d-actions d-request-actions">
         <button className="d-ghost" disabled={busy} onClick={onDecline}>Decline</button>

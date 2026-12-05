@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Marker, Tooltip } from 'react-leaflet';
 import { api, type GeoPoint, type NearbyDriver, type PaymentMethod, type Quote, type Trip, type VehicleType } from '../shared/api';
 import { FitTo, MapBase, MapClick } from '../shared/MapBase';
 import { driverIcon, stopIcon } from '../shared/icons';
 import { STATUS } from '../shared/colors';
-import { CITY, PLACES, etaMinutes, fmtDate, fmtKm, fmtMoney, fmtTime, haversineKm, placeName } from '../shared/geo';
+import { MAX_TRIP_KM, etaMinutes, fmtDate, fmtKm, fmtMoney, fmtTime, haversineKm, inIndia, placeName } from '../shared/geo';
+import { PlaceSearch, describe } from '../shared/places';
 import { useLocalStorage, usePoll } from '../shared/hooks';
 import { MovingMarker, RouteLine, currentPosition, useRoute } from '../shared/route';
 import { NumberPlate, VEHICLES, VehicleArt, vehicle } from '../shared/vehicles';
@@ -33,13 +34,13 @@ function SignIn({ onDone }: { onDone: (t: Traveller) => void }) {
     <div className="r-app">
       <header className="r-top">
         <div className="r-brand"><span className="r-logo">S</span>Safar</div>
-        <div className="r-city">📍 {CITY}</div>
+        <div className="r-city">📍 India</div>
         <a className="r-link" href="/driver/">Drive with Safar →</a>
       </header>
       <div className="r-signin">
         <form className="r-card r-signin-card" onSubmit={submit}>
           <h1 className="r-title">Bike, Auto or Cab.<br />Book in seconds.</h1>
-          <p className="muted">Sign in with your mobile number to book rides around {CITY}.</p>
+          <p className="muted">Sign in with your mobile number to book rides anywhere in India.</p>
           <label className="r-field">Your name
             <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Priya Sharma" autoFocus />
           </label>
@@ -60,9 +61,10 @@ function SignIn({ onDone }: { onDone: (t: Traveller) => void }) {
 
 function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
   const riderId = me.id;
-  const [pickup, setPickup] = useState<GeoPoint>(PLACES[0]);
-  const [drop, setDrop] = useState<GeoPoint | null>(PLACES[2]);
-  const [editing, setEditing] = useState<Field>('drop');
+  // Pickup starts where the traveller last was (or their GPS location, if they already allowed it).
+  const [pickup, setPickup] = useLocalStorage<GeoPoint | null>('safar.pickup', () => null);
+  const [drop, setDrop] = useState<GeoPoint | null>(null);
+  const [editing, setEditing] = useState<Field>(pickup ? 'drop' : 'pickup');
   const [selected, setSelected] = useLocalStorage<VehicleType>('safar.vehicle', () => 'AUTO');
   const [payment, setPayment] = useLocalStorage<PaymentMethod>('safar.payment', () => 'UPI');
   const [tripId, setTripId] = useLocalStorage<string | null>('safar.activeTrip', () => null);
@@ -74,18 +76,42 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
   const useMyLocation = async () => {
     setLocating(true);
     setError(undefined);
-    try { setPickup(await currentPosition()); setEditing('drop'); }
+    try { setPickup(await describe(await currentPosition())); setEditing('drop'); }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setLocating(false); }
   };
 
+  // Already allowed location before? Start the pickup at the traveller's current position, like ride apps do.
+  useEffect(() => {
+    navigator.permissions?.query({ name: 'geolocation' as PermissionName })
+      .then((s) => { if (s.state === 'granted') void useMyLocation(); })
+      .catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const setStop = (field: Field, p: GeoPoint) => {
+    setError(undefined);
+    if (!inIndia(p)) { setError('Safar rides are available within India only.'); return; }
+    const other = field === 'pickup' ? drop : pickup;
+    const far = other && haversineKm(other, p) > MAX_TRIP_KM;
+    if (field === 'pickup') {
+      setPickup(p);
+      if (far) setDrop(null); // a drop in another city no longer makes sense
+      if (!drop || far) setEditing('drop');
+    } else if (far) {
+      setError(`That's ${Math.round(haversineKm(other!, p))} km from your pickup. Rides go up to ${MAX_TRIP_KM} km.`);
+    } else setDrop(p);
+  };
+
   // Fares for every category at once, refreshed so peak pricing stays current.
   useEffect(() => {
-    if (!drop || tripId) return;
+    if (!pickup || !drop || tripId) return;
     let alive = true;
     const load = async () => {
+      let problem: string | undefined;
       const entries = await Promise.all(VEHICLES.map(async (v) =>
-        [v.type, await api.quote(v.type, pickup, drop).catch(() => undefined)] as const));
+        [v.type, await api.quote(v.type, pickup, drop).catch((e) => { problem = e instanceof Error ? e.message : String(e); return undefined; })] as const));
+      if (alive && entries.every(([, q]) => !q) && problem) setError(problem);
       if (alive) setQuotes(Object.fromEntries(entries.filter(([, q]) => q)));
     };
     load();
@@ -93,24 +119,33 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
     return () => { alive = false; clearInterval(id); };
   }, [pickup, drop, tripId]);
 
+  const askedFleet = useRef<string>();
   const { data: nearby } = usePoll(async () => {
-    if (tripId) return {} as Record<VehicleType, NearbyDriver[]>;
+    if (tripId || !pickup) return {} as Record<VehicleType, NearbyDriver[]>;
     const entries = await Promise.all(VEHICLES.map(async (v) =>
       [v.type, await api.nearby(pickup, 5, v.type, 15).catch(() => [])] as const));
+    // Demo: if nobody drives near this pickup yet, the fleet simulator brings a few drivers here.
+    const key = `${pickup.lat.toFixed(3)},${pickup.lon.toFixed(3)}`;
+    if (entries.every(([, list]) => list.length === 0) && askedFleet.current !== key) {
+      askedFleet.current = key;
+      void api.bringDrivers(pickup);
+    }
     return Object.fromEntries(entries) as Record<VehicleType, NearbyDriver[]>;
-  }, 3000, [pickup.lat, pickup.lon, tripId]);
+  }, 3000, [pickup?.lat, pickup?.lon, tripId]);
 
   const { data: trip } = usePoll<Trip | null>(() => (tripId ? api.trip(tripId) : Promise.resolve(null)), 1000, [tripId]);
   const { data: driver } = usePoll(() => (trip?.driverId ? api.driver(trip.driverId) : Promise.resolve(null)), 1500, [trip?.driverId]);
   const { data: history } = usePoll(() => api.trips({ riderId, limit: 6 }), 5000, [riderId, trip?.status]);
 
-  const onMap = (p: GeoPoint) => {
+  // A tap or a dragged pin keeps the exact point and gets the address there.
+  const onMap = async (p: GeoPoint, field: Field = editing) => {
     if (tripId) return;
-    if (editing === 'pickup') { setPickup(p); setEditing('drop'); } else setDrop(p);
+    setStop(field, { ...p, label: 'Locating address…' });
+    setStop(field, await describe(p));
   };
 
   const book = async () => {
-    if (!drop) return;
+    if (!pickup || !drop) return;
     setBooking(true);
     setError(undefined);
     try {
@@ -130,9 +165,10 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
 
   const active = trip && !TERMINAL.includes(trip.status);
   const shownPickup = trip?.pickup ?? pickup;
-  const shownDrop = trip?.dropoff ?? drop;
+  const shownDrop = trip ? trip.dropoff : drop;
   const driverPos = driver ? { lat: driver.latitude, lon: driver.longitude } : null;
-  const frameKey = useMemo(() => `${tripId}-${shownPickup.lat}-${shownDrop?.lat}`, [tripId, shownPickup, shownDrop]);
+  const frameKey = useMemo(() => `${tripId}-${shownPickup?.lat},${shownPickup?.lon}-${shownDrop?.lat},${shownDrop?.lon}`,
+    [tripId, shownPickup, shownDrop]);
   const selectedQuote = quotes[selected];
 
   // Road routes: the planned ride, and while a driver is on the way, the live leg still ahead of them.
@@ -145,7 +181,7 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
     <div className="r-app">
       <header className="r-top">
         <div className="r-brand"><span className="r-logo">S</span>Safar</div>
-        <div className="r-city">📍 {CITY}</div>
+        <div className="r-city">📍 {shownPickup?.city ?? 'India'}</div>
         <a className="r-link" href="/driver/">Drive with Safar →</a>
         <button className="r-user" title="Sign out" onClick={() => { setTripId(null); onSignOut(); }}>
           <span className="r-user-avatar">{me.name.slice(0, 1).toUpperCase()}</span>{me.name.split(' ')[0]}
@@ -158,18 +194,26 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
             <section className="r-card">
               <h1 className="r-title">Where to?</h1>
               <div className="r-route">
-                <Stop kind="pickup" label="Pickup" value={pickup} active={editing === 'pickup'}
-                      onFocus={() => setEditing('pickup')} onPick={setPickup} />
+                <Stop kind="pickup" label="Pickup" value={pickup} active={editing === 'pickup'} near={pickup}
+                      placeholder="Search pickup: area, street, landmark"
+                      onFocus={() => setEditing('pickup')} onPick={(p) => setStop('pickup', p)}
+                      extra={<button className="r-locate" onClick={useMyLocation} disabled={locating}>
+                        ◎ {locating ? 'Finding you…' : 'Use my current location'}</button>} />
                 <div className="r-route-line" />
-                <Stop kind="drop" label="Drop" value={drop} active={editing === 'drop'}
-                      onFocus={() => setEditing('drop')} onPick={setDrop} />
+                <Stop kind="drop" label="Drop" value={drop} active={editing === 'drop'} near={pickup}
+                      placeholder="Where to? Search any place in India"
+                      onFocus={() => setEditing('drop')} onPick={(p) => setStop('drop', p)} />
               </div>
-              <button className="r-locate" onClick={useMyLocation} disabled={locating}>
-                ◎ {locating ? 'Finding you…' : 'Use my current location'}
-              </button>
-              <p className="r-hint">Tap the map to set your {editing === 'pickup' ? 'pickup point' : 'drop location'}.</p>
+              {!pickup && (
+                <button className="r-locate" onClick={useMyLocation} disabled={locating}>
+                  ◎ {locating ? 'Finding you…' : 'Use my current location'}
+                </button>
+              )}
+              <p className="r-hint">
+                Search, or tap the map to set your {editing === 'pickup' ? 'pickup point' : 'drop location'}. Drag a pin to place it exactly.
+              </p>
 
-              {drop && (
+              {pickup && drop && (
                 <>
                   <ul className="r-options">
                     {VEHICLES.map((v) => {
@@ -243,7 +287,7 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
 
         <div className={`r-map ${tripId ? '' : 'pickable'}`}>
           <MapBase className={tripId ? '' : 'pickable'}>
-            <MapClick onClick={onMap} />
+            <MapClick onClick={(p) => void onMap(p)} />
             <FitTo frameKey={frameKey} points={[shownPickup, shownDrop].filter(Boolean) as GeoPoint[]} />
             {!tripId && nearby?.[selected]?.map((d) => (
               <MovingMarker key={`${selected}-${d.driverId}`} position={[d.latitude, d.longitude]} duration={2800}
@@ -257,12 +301,8 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
             )}
             {driverLeg && <RouteLine points={leg.ahead} estimated={leg.route?.source !== 'road'}
                                      color={trip.status === 'IN_PROGRESS' ? '#191919' : '#1e9e5a'} />}
-            <Marker position={[shownPickup.lat, shownPickup.lon]} icon={stopIcon('pickup')}>
-              <Tooltip direction="top" permanent className="stop-label">{shortName(shownPickup)}</Tooltip>
-            </Marker>
-            {shownDrop && <Marker position={[shownDrop.lat, shownDrop.lon]} icon={stopIcon('drop')}>
-              <Tooltip direction="top" permanent className="stop-label">{shortName(shownDrop)}</Tooltip>
-            </Marker>}
+            {shownPickup && <Pin point={shownPickup} kind="pickup" draggable={!tripId} onMove={(p) => void onMap(p, 'pickup')} />}
+            {shownDrop && <Pin point={shownDrop} kind="drop" draggable={!tripId} onMove={(p) => void onMap(p, 'drop')} />}
             {active && trip.status !== 'REQUESTED' && driver && driverPos && (
               <MovingMarker key={driver.driverId} position={[driverPos.lat, driverPos.lon]} duration={1400} zIndexOffset={1000}
                             icon={driverIcon(driver.vehicleType, '#191919', true)}>
@@ -411,25 +451,30 @@ function RateDriver({ trip, name }: { trip: Trip; name: string }) {
   );
 }
 
-function Stop({ kind, label, value, active, onFocus, onPick }: {
-  kind: 'pickup' | 'drop'; label: string; value: GeoPoint | null; active: boolean;
-  onFocus: () => void; onPick: (p: GeoPoint) => void;
+function Stop({ kind, label, value, active, near, placeholder, onFocus, onPick, extra }: {
+  kind: 'pickup' | 'drop'; label: string; value: GeoPoint | null; active: boolean; near: GeoPoint | null;
+  placeholder: string; onFocus: () => void; onPick: (p: GeoPoint) => void; extra?: React.ReactNode;
 }) {
-  const known = value && PLACES.find((p) => p.lat === value.lat && p.lon === value.lon);
   return (
     <div className={`r-stop ${active ? 'on' : ''}`} onClick={onFocus}>
       <span className={`r-stop-dot ${kind}`} />
       <div className="r-stop-body">
         <label>{label}</label>
-        <select value={known?.label ?? ''} onChange={(e) => {
-          const p = PLACES.find((x) => x.label === e.target.value);
-          if (p) onPick(p);
-        }}>
-          <option value="" disabled hidden={!!known}>{known ? 'Choose a place' : value ? placeName(value) : 'Search or tap on map'}</option>
-          {PLACES.map((p) => <option key={p.label!} value={p.label!}>{p.label}</option>)}
-        </select>
+        <PlaceSearch value={value} near={near} placeholder={placeholder} onFocus={onFocus} onPick={onPick} extra={extra} />
       </div>
     </div>
+  );
+}
+
+/** Pickup / drop pin at the exact point, draggable while planning the ride. */
+function Pin({ point, kind, draggable, onMove }: {
+  point: GeoPoint; kind: 'pickup' | 'drop'; draggable: boolean; onMove: (p: GeoPoint) => void;
+}) {
+  return (
+    <Marker position={[point.lat, point.lon]} icon={stopIcon(kind)} draggable={draggable} autoPan
+            eventHandlers={{ dragend: (e) => { const ll = e.target.getLatLng(); onMove({ lat: ll.lat, lon: ll.lng }); } }}>
+      <Tooltip direction="top" permanent className="stop-label">{shortName(point)}</Tooltip>
+    </Marker>
   );
 }
 

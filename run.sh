@@ -305,6 +305,13 @@ smoke_test() {
     *) warn "Road routing server not reachable (${ROUTING_URL:-https://router.project-osrm.org}): maps show straight
    estimated routes and fares use estimated distance. Check your internet connection, or set ROUTING_URL." ;;
   esac
+  # Address search (any place in India) comes from a Photon geocoder on the internet (GEOCODER_URL).
+  out="$(curl -s --max-time 8 "http://127.0.0.1:8082/api/v1/places?q=pune&limit=1")"
+  case "$out" in
+    *'"source":"osm"'*) ok "Address search works (any place in India)" ;;
+    *) warn "Place search server not reachable (${GEOCODER_URL:-https://photon.komoot.io}): search finds major
+   cities only and map pins are named after the nearest city. Check your internet connection, or set GEOCODER_URL." ;;
+  esac
 }
 
 doctor() {

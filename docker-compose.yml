@@ -46,6 +46,7 @@ services:
     environment:
       <<: *infra
       ROUTING_URL: ${ROUTING_URL:-https://router.project-osrm.org}
+      GEOCODER_URL: ${GEOCODER_URL:-https://photon.komoot.io}
     depends_on: *deps
 
   matching-service:

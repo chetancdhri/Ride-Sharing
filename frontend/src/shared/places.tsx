@@ -1,0 +1,115 @@
+import { useEffect, useRef, useState } from 'react';
+import { api, type GeoPoint, type Place } from './api';
+import { placeName } from './geo';
+
+// Address search and pin addresses for anywhere in India (OpenStreetMap data via pricing-service).
+
+export const toPoint = (p: Place): GeoPoint =>
+  ({ lat: p.lat, lon: p.lon, label: p.name, address: p.address, city: p.city });
+
+const reverseCache = new Map<string, Promise<GeoPoint>>();
+
+/** The exact point with the address the geocoder finds there ("12, MG Road" …). Never moves the point. */
+export function describe(p: GeoPoint): Promise<GeoPoint> {
+  const k = `${p.lat.toFixed(5)},${p.lon.toFixed(5)}`;
+  let hit = reverseCache.get(k);
+  if (!hit) {
+    hit = api.reverse(p)
+      .then((r) => ({ lat: p.lat, lon: p.lon, label: r.name, address: r.address, city: r.city }))
+      .catch(() => ({ lat: p.lat, lon: p.lon, label: null, address: null, city: null }));
+    reverseCache.set(k, hit);
+  }
+  return hit;
+}
+
+/** Address of a moving point (a driver), looked up at most once per ~100 m. */
+export function useAddress(p: GeoPoint | null | undefined) {
+  const [addr, setAddr] = useState<GeoPoint>();
+  const k = p ? `${p.lat.toFixed(3)},${p.lon.toFixed(3)}` : '';
+  useEffect(() => {
+    if (!p) return;
+    let alive = true;
+    void describe({ lat: Number(p.lat.toFixed(3)), lon: Number(p.lon.toFixed(3)) }).then((a) => { if (alive) setAddr(a); });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [k]);
+  return addr;
+}
+
+const KIND_ICON: Record<string, string> = {
+  station: '🚉', railway: '🚉', 'bus station': '🚌', bus_stop: '🚌', aerodrome: '✈️', airport: '✈️', city: '🏙️',
+  town: '🏘️', village: '🏡', hospital: '🏥', university: '🎓', college: '🎓', school: '🏫', mall: '🛍️',
+  restaurant: '🍽️', hotel: '🏨', place_of_worship: '🛕', park: '🌳', house: '🏠', residential: '🏠',
+};
+const iconFor = (kind: string) => KIND_ICON[kind] ?? KIND_ICON[kind.replace(' ', '_')] ?? '📍';
+
+/**
+ * "Where to?" box: type any address, landmark, station or area in India and pick from suggestions.
+ * Results near `near` (the pickup, or where the user is) come first.
+ */
+export function PlaceSearch({ value, placeholder, near, onPick, onFocus, className = '', autoFocus, extra }: {
+  value: GeoPoint | null; placeholder: string; near?: GeoPoint | null; onPick: (p: GeoPoint) => void;
+  onFocus?: () => void; className?: string; autoFocus?: boolean; extra?: React.ReactNode;
+}) {
+  const [text, setText] = useState('');
+  const [open, setOpen] = useState(false);
+  const [results, setResults] = useState<Place[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const [hi, setHi] = useState(0);
+  const seq = useRef(0);
+
+  useEffect(() => {
+    const q = text.trim();
+    if (!open || q.length < 2) { setResults([]); setError(undefined); return; }
+    const id = ++seq.current;
+    setBusy(true);
+    const t = setTimeout(() => {
+      api.searchPlaces(q, near)
+        .then((r) => { if (seq.current === id) { setResults(r); setError(r.length ? undefined : 'No matching place in India'); setHi(0); } })
+        .catch((e) => { if (seq.current === id) setError(e instanceof Error ? e.message : String(e)); })
+        .finally(() => { if (seq.current === id) setBusy(false); });
+    }, 250);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [text, open]);
+
+  const pick = (p: Place) => {
+    onPick(toPoint(p));
+    setOpen(false);
+    setText('');
+  };
+
+  return (
+    <div className={`ps ${className}`}>
+      <input
+        className="ps-input" value={open ? text : value ? placeName(value) : ''} placeholder={placeholder}
+        autoFocus={autoFocus} spellCheck={false} autoComplete="off"
+        onFocus={(e) => { setOpen(true); setText(''); onFocus?.(); e.currentTarget.select(); }}
+        onBlur={() => setTimeout(() => setOpen(false), 150)}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowDown') { e.preventDefault(); setHi((h) => Math.min(h + 1, results.length - 1)); }
+          if (e.key === 'ArrowUp') { e.preventDefault(); setHi((h) => Math.max(h - 1, 0)); }
+          if (e.key === 'Enter' && results[hi]) { e.preventDefault(); pick(results[hi]); (e.target as HTMLInputElement).blur(); }
+          if (e.key === 'Escape') (e.target as HTMLInputElement).blur();
+        }}
+      />
+      {!open && value?.address && <div className="ps-detail">{value.address}</div>}
+      {open && (text.trim().length >= 2 || extra) && (
+        <ul className="ps-list" onMouseDown={(e) => e.preventDefault()}>
+          {extra && <li className="ps-extra">{extra}</li>}
+          {busy && !results.length && text.trim().length >= 2 && <li className="ps-note">Searching…</li>}
+          {!busy && error && <li className="ps-note">{error}</li>}
+          {results.map((p, i) => (
+            <li key={`${p.lat},${p.lon},${p.name}`} className={i === hi ? 'on' : ''} onMouseEnter={() => setHi(i)}
+                onClick={() => pick(p)}>
+              <span className="ps-icon">{iconFor(p.kind)}</span>
+              <span className="ps-text"><b>{p.name}</b><small>{p.address}</small></span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

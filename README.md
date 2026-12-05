@@ -1,6 +1,6 @@
 # Safar: Indian ride-hailing platform
 
-A full-stack ride-hailing platform built for Indian cities (demo city: Bengaluru). Travellers book a **Bike taxi,
+A full-stack ride-hailing platform for **all of India**: any city, town or village, any address. Travellers book a **Bike taxi,
 Auto, Mini or Prime Sedan**, see fares in **₹**, share a **4-digit ride OTP** with the driver, and pay by **Cash or UPI**.
 Drivers (partners) have their own app, with duty on/off, OTP-gated ride start and "collect cash" at the drop.
 Travellers sign in with their mobile number and rate the driver after the ride.
@@ -21,7 +21,7 @@ in its terminal; the app opens in a new browser tab.
 - **Backend:** four Spring Boot 3 / Java 21 microservices. They use Redis GEO for driver geo-indexing,
   gRPC and REST for synchronous calls, Kafka for events, and Resilience4j to keep working when a dependency fails.
 - **Frontend:** three separate React + TypeScript portals: the **traveller app** (`/`), the **partner app for drivers**
-  (`/driver/`) and an **admin console** (`/admin/`). A Node fleet simulator stands in for 21 driver phones.
+  (`/driver/`) and an **admin console** (`/admin/`). A Node fleet simulator stands in for driver phones across India.
 
 ```
    traveller app (/) · partner app (/driver/) · admin (/admin/) · fleet simulator (sim/fleet.mjs)
@@ -76,17 +76,29 @@ Three separate apps built from one Vite multi-page project, sharing only the API
 
 | Portal | URL | What it does |
 |---|---|---|
-| **Safar, traveller app** | `/` | "Where to?" pickup and drop from popular Bengaluru places, or tap the map. Every ride option (Bike, Auto, Mini, Prime Sedan) with its ₹ fare, how many minutes away the nearest driver is, and a *Peak* tag. Pay by UPI or Cash. While searching it animates; once assigned it shows the **OTP**, the driver's name, ★ rating and **number plate**, and the vehicle gliding along the road towards you, with the route still ahead of it and the road distance left. *Use my current location* sets the pickup from the phone's or laptop's GPS. At the end it shows what to pay and asks for a **1–5 star rating**. Sign-in with name and +91 mobile number; ride history follows the number. |
+| **Safar, traveller app** | `/` | "Where to?" **search any address, landmark, station or area in India** (suggestions as you type, nearest first), tap the map, or drag a pin to the exact spot; every pin gets its real address. The header shows your city. Every ride option (Bike, Auto, Mini, Prime Sedan) with its ₹ fare, how many minutes away the nearest driver is, and a *Peak* tag. Pay by UPI or Cash. While searching it animates; once assigned it shows the **OTP**, the driver's name, ★ rating and **number plate**, and the vehicle gliding along the road towards you, with the route still ahead of it and the road distance left. *Use my current location* sets the pickup from the phone's or laptop's GPS. At the end it shows what to pay and asks for a **1–5 star rating**. Sign-in with name and +91 mobile number; ride history follows the number. |
 | **Safar Partner, driver app** | `/driver/` | Mobile-first, dark. Sign up with name, +91 mobile number, vehicle type and registration (e.g. `KA 05 AB 4321`). Go **on duty / off duty**. **GPS ON** uses the phone's live location (sent every 15 m moved or 4 s); with GPS off, tap the map to move, or press *Navigate (demo drive)* and the vehicle drives itself along the road route. The yellow line is the road route to the pickup, then to the drop. A **ride request** pops up with fare, payment, distance to pickup and a 20-second countdown: *Accept* or *Decline*. *Reached pickup* → enter the rider's **OTP** → *Start ride* → *Reached drop* → *End ride* → **"Collect cash ₹123"** or **"Paid via UPI"**. If the rider never turns up, *Rider didn't come* cancels the ride and frees the driver. Today's earnings, rides and the rating riders gave. |
-| **Safar Admin** | `/admin/` | Drivers online per vehicle type, rides in progress, completed rides and gross fares in ₹, peak pricing. Health of all 4 services and live **circuit-breaker** state. A live map of Bengaluru per vehicle type with a **peak-pricing heatmap** by geohash zone, a **demand spike** load test, and tables of zones, rides (with ratings and cancel reasons) and drivers. |
+| **Safar Admin** | `/admin/` | Drivers online per vehicle type, rides in progress, completed rides and gross fares in ₹, peak pricing. Health of all 4 services and live **circuit-breaker** state. A live **map of India** per vehicle type (jump to any city; driver counts per city) with a **peak-pricing heatmap** by geohash zone, a **demand spike** load test, and tables of zones, rides (with ratings and cancel reasons) and drivers. |
 
-**Fleet simulator** (`frontend/sim/fleet.mjs`). A small Node script that stands in for 21 driver phones (8 autos,
-5 bikes, 5 Minis, 3 sedans) with Indian names and KA plates. Every second it sends each driver's GPS ping through
-the public API. Everyone drives **along real roads**: idle drivers cruise between nearby points of central
-Bengaluru, and drivers given a ride drive to the pickup, get the OTP from the rider, start the ride, drive to the
+**Fleet simulator** (`frontend/sim/fleet.mjs`). A small Node script that stands in for driver phones: 8 drivers
+(3 autos, 2 bikes, 2 Minis, 1 sedan) in each of 10 major cities (Bengaluru, Mumbai, Delhi, Hyderabad, Chennai,
+Kolkata, Pune, Ahmedabad, Jaipur, Lucknow; `SIM_CITIES` to change), with local number plates (MH, DL, TS…). Set a
+pickup anywhere else in India (Shimla, Madurai, a village) and the traveller app asks the simulator to bring six
+drivers near it (`POST /sim/spawn`, demo only; a real deployment has real drivers). Every second it sends each
+driver's GPS ping through the public API. Everyone drives **along real roads**: idle drivers cruise nearby, and
+drivers given a ride drive to the pickup, get the OTP from the rider, start the ride, drive to the
 drop and end it, each leg following the road route from `/api/v1/routes`. Time is compressed (`SPEED_KMH`, 300 by
 default) so a ride takes a minute or two. `npm run dev` starts it with the web server; `docker compose` runs it as the `simulator` service. On
-Ctrl-C it takes its drivers off duty. Set `FLEET="AUTO=8,BIKE=5,CAB=5,SEDAN=3"` to change the fleet.
+Ctrl-C it takes its drivers off duty. `FLEET="AUTO=3,BIKE=2,CAB=2,SEDAN=1"` sets the fleet per city.
+
+**Anywhere in India, exact points.** Place search and pin addresses use OpenStreetMap data through a
+[Photon](https://photon.komoot.io) geocoder (`GET /api/v1/places?q=…`, `/api/v1/places/reverse`), limited to India,
+cached in Redis and behind a `geocoding` circuit breaker; if it can't be reached, search falls back to a built-in
+list of 78 Indian cities and pins are named "Near <city>". Set `GEOCODER_URL` to use your own Photon. Every pickup
+and drop keeps the exact coordinates where the pin was put, with its address, which the driver sees on the ride
+request. Rides must start and end in India and be at most 150 km (straight line) apart; the API refuses others
+with a clear reason. The map is CARTO Voyager (street names, buildings, landmarks) at retina resolution, zoomable to
+street level (20).
 
 **Roads and GPS.** Routes come from an [OSRM](https://project-osrm.org) routing engine through pricing-service
 (`GET /api/v1/routes`): fares use the road distance and driving time (OSRM time × 1.6 for city traffic), the maps draw
@@ -236,6 +248,7 @@ Use two browser windows, or one normal and one private, to be the traveller and 
 | "Safar is already running in another Terminal window" | Use that window, or `./run.sh stop`, then start again. |
 | A download fails | Check your internet connection and run `./run.sh` again; finished downloads are kept in `~/.safar`. |
 | "xcode-select --install" | Redis is compiled once on a Mac. Install Apple's command-line tools as asked, then run again. |
+| Search only finds cities; pins say "Near <city>" | The place search server (Photon) can't be reached: check the internet connection, or set `GEOCODER_URL` to your own Photon. |
 | Routes are straight dashed lines; "Road routing server not reachable" | The OSRM server can't be reached (no internet, or a firewall). Fares and maps fall back to estimates. Fix the connection or set `ROUTING_URL` to your own OSRM. |
 | "Location needs a secure page" / GPS doesn't work on a phone | Phones only allow GPS on https: start with `./run.sh phone` and open the https address it prints, accept the certificate warning, then allow location. Phone and computer must be on the same Wi-Fi. |
 | App shows "… service is not running" | That service crashed: its log is in `.run/logs/`. Restart with `./run.sh`. |
@@ -256,6 +269,9 @@ grpcurl -plaintext -d '{"latitude":12.975,"longitude":77.606,"radius_km":3,"limi
 GET  :8082/api/v1/pricing/quote?pickupLat=..&pickupLon=..&dropoffLat=..&dropoffLon=..&vehicleType=AUTO
 GET  :8082/api/v1/pricing/surge?lat=..&lon=..&vehicleType=AUTO
 GET  :8082/api/v1/pricing/zones           # active zones: demand, supply, multiplier
+GET  :8082/api/v1/places?q=pune+junction&lat=..&lon=..   # address search in India, nearest first
+GET  :8082/api/v1/places/reverse?lat=..&lon=..        # address at an exact point
+GET  :8082/api/v1/places/cities                       # major Indian cities
 GET  :8082/api/v1/routes?fromLat=..&fromLon=..&toLat=..&toLon=..   # road route: km, minutes, [[lat,lon]...], source road|estimate
 
 # Traveller app

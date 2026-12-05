@@ -6,7 +6,16 @@ export type TripStatus =
   | 'REQUESTED' | 'DRIVER_ASSIGNED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED' | 'NO_DRIVER_FOUND';
 export type DriverStatus = 'AVAILABLE' | 'BUSY' | 'OFFLINE';
 
-export interface GeoPoint { lat: number; lon: number; label?: string | null }
+/** A point; `label` is what people call it ("Pune Junction"), `address` and `city` come from the geocoder. */
+export interface GeoPoint { lat: number; lon: number; label?: string | null; address?: string | null; city?: string | null }
+
+/** A place in India from the geocoder (OpenStreetMap), or from the built-in city list when it is offline. */
+export interface Place {
+  name: string; address: string; city: string | null; state: string | null; lat: number; lon: number;
+  kind: string; source: 'osm' | 'offline';
+}
+
+export interface City { name: string; state: string; lat: number; lon: number }
 
 export interface FareQuote {
   totalFare: number; currency: string; surgeMultiplier: number;
@@ -72,7 +81,7 @@ export class ApiError extends Error {
 
 const serviceOf = (path: string) =>
   path.includes('/trips') ? 'The trip service' : path.includes('/drivers') ? 'The location service'
-    : path.includes('/pricing') || path.includes('/routes') ? 'The pricing service' : 'A Safar service';
+    : path.includes('/pricing') || path.includes('/routes') || path.includes('/places') ? 'The pricing service' : 'A Safar service';
 
 async function http<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
@@ -107,6 +116,13 @@ export const api = {
     })}`),
   route: (from: GeoPoint, to: GeoPoint) =>
     http<RoadRoute>(`/api/v1/routes?${qs({ fromLat: from.lat, fromLon: from.lon, toLat: to.lat, toLon: to.lon })}`),
+  searchPlaces: (q: string, near?: GeoPoint | null, limit = 6) =>
+    http<Place[]>(`/api/v1/places?${qs({ q, lat: near?.lat, lon: near?.lon, limit })}`),
+  reverse: (p: GeoPoint) => http<Place>(`/api/v1/places/reverse?${qs({ lat: p.lat, lon: p.lon })}`),
+  cities: () => http<City[]>('/api/v1/places/cities'),
+  /** Demo only: asks the fleet simulator to bring a few drivers near a pickup that has none. */
+  bringDrivers: (p: GeoPoint) =>
+    fetch(`/sim/spawn?${qs({ lat: p.lat, lon: p.lon })}`, { method: 'POST' }).then((r) => r.ok).catch(() => false),
   surgeZones: () => http<ZoneStats[]>('/api/v1/pricing/zones'),
 
   requestTrip: (body: { riderId: string; vehicleType: VehicleType; pickup: GeoPoint; dropoff: GeoPoint; paymentMethod: PaymentMethod }) =>

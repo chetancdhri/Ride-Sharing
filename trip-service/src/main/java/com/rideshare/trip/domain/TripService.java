@@ -1,5 +1,7 @@
 package com.rideshare.trip.domain;
 
+import com.rideshare.common.geo.ServiceArea;
+
 import com.rideshare.common.events.OfferDeclinedEvent;
 import com.rideshare.common.events.RideMatchedEvent;
 import com.rideshare.common.events.RideOfferedEvent;
@@ -63,6 +65,7 @@ public class TripService {
         if (paymentMethod == null) {
             paymentMethod = PaymentMethod.CASH;
         }
+        ServiceArea.checkRide(pickup.lat(), pickup.lon(), dropoff.lat(), dropoff.lon());
         String otp = String.format("%04d", random.nextInt(10_000));
         FareQuote fare = pricingClient.quote(vehicleType, pickup, dropoff);
         Instant now = clock.instant();
