@@ -1,15 +1,17 @@
-// Roles, not raw hex, are used everywhere else. Values from the validated reference palette.
+// Roles, not raw hex, are used everywhere else.
 export const STATUS = {
-  good: '#0aac23',
-  warning: '#fbb315',
-  serious: '#f18a59',
-  critical: '#dc3c3d',
-  neutral: '#9c9c9c',
-  info: '#257de0',
+  good: '#16a34a',
+  warning: '#d97706',
+  serious: '#ea580c',
+  critical: '#dc2626',
+  neutral: '#94a3b8',
+  info: '#1a56db',
+  brand: '#1a56db',
+  ink: '#0f172a',
 };
 
 // Sequential single-hue ramp (blue 100 -> 700) for surge magnitude.
-export const SURGE_RAMP = ['#cce3fd', '#9dc8f7', '#6aabf1', '#338ced', '#2370cd', '#1757ac', '#0e3d7e'];
+export const SURGE_RAMP = ['#dbe6fb', '#b4cbf6', '#86aaef', '#5787e6', '#2f66dc', '#1d4fc0', '#163c91'];
 export const SURGE_MAX = 3.0;
 
 /** 1.0x -> lightest step, SURGE_MAX -> darkest. */

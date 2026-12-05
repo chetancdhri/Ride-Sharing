@@ -11,6 +11,7 @@ import { useOtpLogin } from '../shared/login';
 import { MovingMarker, RouteLine, currentPosition, metres, pointAlong, useGps, useRoute } from '../shared/route';
 import { Circle } from 'react-leaflet';
 import { NumberPlate, VEHICLES, VehicleArt, vehicle } from '../shared/vehicles';
+import { Icon, Logo } from '../shared/Icon';
 
 interface Profile {
   id: string; name: string; phone: string; vehicleType: VehicleType; vehicleNumber: string; rating: number;
@@ -28,12 +29,34 @@ export default function DriverApp() {
   return <Dashboard profile={profile} onLogout={signOut} />;
 }
 
-function Hero() {
+function Brand() {
+  return <div className="d-brand"><Logo size={30} /><span>Safar</span><em>Partner</em></div>;
+}
+
+/** Sign-up screens: the form on the left, what partners get on the right. */
+function OnboardShell({ step, title, sub, children }: { step: number; title: string; sub: string; children: React.ReactNode }) {
   return (
-    <div className="d-hero">
-      <div className="d-brand"><span className="d-logo">S</span>Safar <b>Partner</b></div>
-      <h1>Drive with Safar.<br /><span className="grad-text">Earn on your own time.</span></h1>
-      <p>Zero commission on your first 10 rides. Daily payouts to your bank.</p>
+    <div className="d-onboard">
+      <header className="d-top"><Brand /><div className="d-top-spacer" /><a className="btn btn-ghost" href="/">Book a ride instead</a></header>
+      <div className="d-onboard-body">
+        <div className="d-onboard-main">
+          <div className="d-steps" aria-label={`Step ${step} of 2`}>
+            <span className={step >= 1 ? 'on' : ''}>1. Verify number</span>
+            <span className={step >= 2 ? 'on' : ''}>2. Vehicle details</span>
+          </div>
+          <h1 className="d-title">{title}</h1>
+          <p className="muted d-sub">{sub}</p>
+          {children}
+        </div>
+        <aside className="d-pitch">
+          <h2>Drive with Safar and earn on your own schedule</h2>
+          <ul>
+            <li><Icon name="wallet" /><div><b>Zero commission on your first 10 rides</b><span>Keep the full fare while you get started.</span></div></li>
+            <li><Icon name="clock" /><div><b>Go on duty when it suits you</b><span>No fixed shifts. Switch off any time.</span></div></li>
+            <li><Icon name="bank" /><div><b>Daily payouts</b><span>UPI fares are settled to your bank account every day.</span></div></li>
+          </ul>
+        </aside>
+      </div>
     </div>
   );
 }
@@ -51,37 +74,36 @@ function PhoneLogin() {
     else void login.verify(phone, code, name.trim());
   };
   return (
-    <div className="d-app d-onboard">
-      <Hero />
+    <OnboardShell step={1} title="Become a Safar partner" sub="Sign up with your mobile number. We will send you a one-time code.">
       <form className="d-form" onSubmit={submit}>
-        <label>Full name<input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Ramesh Kumar"
-                               disabled={!!login.sent} /></label>
-        <label>Mobile number
-          <div className="d-phone"><span>+91</span><input inputMode="numeric" maxLength={10} value={phone} disabled={!!login.sent}
-            onChange={(e) => setPhone(e.target.value.replace(/\D/g, ''))} placeholder="98450 12345" /></div>
+        <label className="field">Full name<input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Ramesh Kumar"
+                               disabled={!!login.sent} autoComplete="name" /></label>
+        <label className="field">Mobile number
+          <div className="input-group"><span>+91</span><input inputMode="numeric" maxLength={10} value={phone} disabled={!!login.sent}
+            autoComplete="tel-national" onChange={(e) => setPhone(e.target.value.replace(/\D/g, ''))} placeholder="98450 12345" /></div>
         </label>
         {login.sent && (
-          <label>6-digit code sent to +91 {phone}
-            <input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} autoFocus placeholder="••••••"
+          <label className="field">6-digit code sent to +91 {phone}
+            <input className="input-otp" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} autoFocus placeholder="000000"
                    onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} />
           </label>
         )}
-        {login.sent && (
-          <button type="button" className="d-link" disabled={login.resendIn > 0 || login.busy}
-                  onClick={() => { setCode(''); void login.resend(phone); }}>
-            {login.resendIn > 0 ? `Resend code in ${login.resendIn}s` : 'Resend code'}
-          </button>
-        )}
-        {login.sent?.devOtp && <p className="d-fine">Demo mode (no SMS gateway): your code is <b>{login.sent.devOtp}</b></p>}
-        {login.error && <p className="d-error">{login.error}</p>}
-        <button className="d-primary" disabled={login.busy}>
+        {login.sent?.devOtp && <p className="notice notice-warn">Demo mode (no SMS gateway). Your code is <b>{login.sent.devOtp}</b></p>}
+        {login.error && <p className="error"><Icon name="alert" size={16} />{login.error}</p>}
+        <button className="btn btn-primary btn-lg btn-block" disabled={login.busy}>
           {login.busy ? 'Please wait…' : login.sent ? 'Verify and continue' : 'Send code'}
         </button>
         {login.sent && (
-          <button type="button" className="d-link" onClick={() => { setCode(''); login.changeNumber(); }}>Change number</button>
+          <div className="d-links">
+            <button type="button" className="btn-link" onClick={() => { setCode(''); login.changeNumber(); }}>Change number</button>
+            <button type="button" className="btn-link" disabled={login.resendIn > 0 || login.busy}
+                    onClick={() => { setCode(''); void login.resend(phone); }}>
+              {login.resendIn > 0 ? `Resend code in ${login.resendIn}s` : 'Resend code'}
+            </button>
+          </div>
         )}
       </form>
-    </div>
+    </OnboardShell>
   );
 }
 
@@ -121,34 +143,33 @@ function Onboarding({ id, name, phone, onDone }: { id: string; name: string; pho
   };
 
   return (
-    <div className="d-app d-onboard">
-      <Hero />
+    <OnboardShell step={2} title="Add your vehicle" sub={`Signed in as ${name || 'Partner'} · +91 ${phone}`}>
       <form className="d-form" onSubmit={submit}>
-        <p className="d-fine">Signed in as {name || 'Partner'} · +91 {phone}</p>
-        <div className="d-label">Vehicle</div>
-        <div className="d-vehicles stagger">
+        <div className="d-label">Vehicle type</div>
+        <div className="d-vehicles">
           {VEHICLES.map((v) => (
             <button type="button" key={v.type} className={type === v.type ? 'on' : ''} onClick={() => setType(v.type)}>
               <VehicleArt type={v.type} size={52} /><span>{v.name}</span>
             </button>
           ))}
         </div>
-        <label>Vehicle registration number
+        <label className="field">Vehicle registration number
           <input value={plate} onChange={(e) => setPlate(e.target.value.toUpperCase())} placeholder="MH 12 AB 1234" />
         </label>
         <div className="d-label">Start your shift at</div>
         <div className="d-place">
+          <Icon name="search" size={17} />
           <PlaceSearch value={start} placeholder="Your area, city or a landmark, anywhere in India" onPick={setStart} />
         </div>
-        <button type="button" className="d-link" onClick={locate} disabled={locating}>
-          ◎ {locating ? 'Finding you…' : 'Use my current location'}
+        <button type="button" className="btn-link" onClick={locate} disabled={locating}>
+          <Icon name="locate" size={16} />{locating ? 'Finding you…' : 'Use my current location'}
         </button>
-        {error && <p className="d-error">{error}</p>}
-        <button className="d-primary" disabled={busy}>{busy ? 'Registering…' : 'Start earning'}</button>
-        <button type="button" className="d-link" onClick={signOut}>Use a different number</button>
-        <p className="d-fine">Your name and vehicle number are saved on this phone and shown to travellers on your rides.</p>
+        {error && <p className="error"><Icon name="alert" size={16} />{error}</p>}
+        <button className="btn btn-primary btn-lg btn-block" disabled={busy}>{busy ? 'Registering…' : 'Start earning'}</button>
+        <p className="hint">Your name and vehicle number are saved on this phone and shown to travellers on your rides.</p>
+        <button type="button" className="btn-link" onClick={signOut}>Use a different number</button>
       </form>
-    </div>
+    </OnboardShell>
   );
 }
 
@@ -245,31 +266,32 @@ function Dashboard({ profile, onLogout }: { profile: Profile; onLogout: () => vo
   return (
     <div className="d-app">
       <header className="d-top">
-        <div className="d-me">
-          <div className="d-avatar">{profile.name.slice(0, 1)}</div>
-          <div>
-            <div className="d-name">{profile.name} <span className="d-rating">★ {(me?.rating ?? profile.rating).toFixed(1)}</span></div>
-            <NumberPlate number={profile.vehicleNumber} />
-          </div>
-        </div>
-        <button className={`d-duty ${onDuty ? 'on' : ''}`} disabled={busy || me?.status === 'BUSY' || !me}
+        <Brand />
+        <div className="d-top-spacer" />
+        <button className={`d-duty ${onDuty ? 'on' : ''}`} disabled={busy || me?.status === 'BUSY' || !me} role="switch" aria-checked={onDuty}
                 onClick={() => setDuty(!onDuty)} title={me?.status === 'BUSY' ? 'Finish your ride first' : ''}>
-          <span className="d-knob" />{onDuty ? 'ON DUTY' : 'OFF DUTY'}
+          <span className="d-switch"><span className="d-knob" /></span>{onDuty ? 'On duty' : 'Off duty'}
+        </button>
+        <button className="btn btn-ghost d-logout" title="Log out"
+                onClick={() => { void api.setStatus(profile.id, 'OFFLINE').catch(() => {}); onLogout(); }}>
+          <Icon name="logout" size={17} /><span>Log out</span>
         </button>
       </header>
+
+      <div className="d-body">
 
       <div className="d-map">
         <MapBase zoom={14} center={pos ?? undefined} className="pickable">
           <MapClick onClick={(p) => { if (!gpsOn) { setDriving(false); void moveTo(p); } }} />
           <FitTo frameKey={`${current?.id ?? 'idle'}-${current?.status ?? ''}-${pos ? 'p' : ''}`}
                  points={[pos, current?.pickup, current?.status === 'IN_PROGRESS' ? current.dropoff : null].filter(Boolean) as GeoPoint[]} />
-          {current && <RouteLine points={nav.ahead} color="#ffa53a" estimated={nav.route?.source !== 'road'} weight={6} />}
+          {current && <RouteLine points={nav.ahead} color="#1a56db" estimated={nav.route?.source !== 'road'} weight={6} />}
           {current && <Marker position={[current.pickup.lat, current.pickup.lon]} icon={stopIcon('pickup')}><Tooltip>Pickup · {placeName(current.pickup)}</Tooltip></Marker>}
           {current?.status === 'IN_PROGRESS' && <Marker position={[current.dropoff.lat, current.dropoff.lon]} icon={stopIcon('drop')}><Tooltip>Drop · {placeName(current.dropoff)}</Tooltip></Marker>}
           {gpsOn && gps.fix && <Circle center={[gps.fix.lat, gps.fix.lon]} radius={gps.fix.accuracy}
-                                        pathOptions={{ color: '#3b82f6', weight: 1, fillOpacity: 0.12 }} />}
+                                        pathOptions={{ color: '#1a56db', weight: 1, fillOpacity: 0.12 }} />}
           {pos && <MovingMarker position={[pos.lat, pos.lon]} zIndexOffset={1000} duration={gpsPos ? 800 : 1500}
-                                icon={driverIcon(profile.vehicleType, onDuty ? '#191919' : '#8a8a8a', true)}><Tooltip>You</Tooltip></MovingMarker>}
+                                icon={driverIcon(profile.vehicleType, onDuty ? '#0f172a' : '#94a3b8', true)}><Tooltip>You</Tooltip></MovingMarker>}
         </MapBase>
         <div className="d-map-hint">
           {gpsOn
@@ -277,23 +299,32 @@ function Dashboard({ profile, onLogout }: { profile: Profile; onLogout: () => vo
             : `Tap the map to move your ${v.name.toLowerCase()} (demo)`}
         </div>
         <button className={`d-gps ${gpsOn ? 'on' : ''} ${gps.error ? 'bad' : ''}`} onClick={() => setGpsOn(!gpsOn)}
-                title="Use this phone's GPS as your location">
-          ◎ GPS {gpsOn ? 'ON' : 'OFF'}
+                title="Use this phone's GPS as your location" aria-pressed={gpsOn}>
+          <Icon name="locate" size={15} />GPS {gpsOn ? 'on' : 'off'}
         </button>
       </div>
 
       <section className="d-sheet">
+        <div className="d-me">
+          <div className="avatar avatar-lg">{profile.name.slice(0, 1)}</div>
+          <div className="d-me-main">
+            <div className="d-name">{profile.name}</div>
+            <div className="d-me-sub">{v.name} · <NumberPlate number={profile.vehicleNumber} /></div>
+          </div>
+          <span className="rating"><Icon name="star" size={14} filled />{(me?.rating ?? profile.rating).toFixed(1)}</span>
+        </div>
         {offer && !summary ? (
           <RideRequest trip={offer} pos={pos} busy={busy} error={error}
                        onAccept={() => run(() => api.acceptRide(offer.id, profile.id))}
                        onDecline={() => run(() => api.declineRide(offer.id, profile.id))} />
         ) : summary ? (
           <div className="d-card d-summary">
+            <span className="d-done"><Icon name="check" size={22} /></span>
             <div className="d-kicker">Ride completed</div>
             <h2>{summary.paymentMethod === 'CASH' ? 'Collect cash from rider' : 'Paid via UPI'}</h2>
             <div className="d-amount">{fmtMoney(summary.fare.totalFare)}</div>
-            <p className="d-muted">{placeName(summary.pickup)} → {placeName(summary.dropoff)}</p>
-            <button className="d-primary" onClick={() => setSummary(null)}>
+            <p className="d-muted">{placeName(summary.pickup)} to {placeName(summary.dropoff)}</p>
+            <button className="btn btn-primary btn-lg btn-block" onClick={() => setSummary(null)}>
               {summary.paymentMethod === 'CASH' ? 'Cash collected' : 'Done'}
             </button>
           </div>
@@ -320,10 +351,10 @@ function Dashboard({ profile, onLogout }: { profile: Profile; onLogout: () => vo
             {current.status === 'DRIVER_ASSIGNED' && atPickup && (
               <form className="d-otp" onSubmit={(e) => { e.preventDefault(); void run(() => api.startTrip(current.id, otp)); }}>
                 <label>Ask the rider for their 4-digit OTP</label>
-                <input inputMode="numeric" autoFocus maxLength={4} value={otp} placeholder="• • • •"
+                <input className="input input-otp" inputMode="numeric" autoFocus maxLength={4} value={otp} placeholder="0000"
                        onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))} />
-                <button className="d-primary" disabled={busy || otp.length !== 4}>Start ride</button>
-                <button type="button" className="d-ghost" disabled={busy}
+                <button className="btn btn-primary btn-lg btn-block" disabled={busy || otp.length !== 4}>Start ride</button>
+                <button type="button" className="btn btn-secondary btn-block" disabled={busy}
                         onClick={() => { if (confirm('Cancel this ride because the rider did not come?')) void run(() => api.reportNoShow(current.id, profile.id)); }}>
                   Rider didn't come
                 </button>
@@ -335,36 +366,36 @@ function Dashboard({ profile, onLogout }: { profile: Profile; onLogout: () => vo
                   ? <NavButtons gpsOn={gpsOn} driving={driving} busy={busy} canDrive={!!nav.ahead}
                                 onDrive={() => setDriving(!driving)} onArrive={() => { setDriving(false); void moveTo(current.dropoff); }}
                                 arriveLabel="Reached drop" />
-                  : <button className="d-primary" disabled={busy}
+                  : <button className="btn btn-primary btn-lg btn-block" disabled={busy}
                             onClick={() => run(async () => { const t = await api.tripAction(current.id, 'complete'); setSummary(t); })}>
                       End ride
                     </button>}
               </div>
             )}
-            {error && <p className="d-error">{error}</p>}
+            {error && <p className="error"><Icon name="alert" size={16} />{error}</p>}
           </div>
         ) : (
           <div className="d-card">
             {onDuty ? (
-              <div className="d-waiting"><span className="d-radar" /><div>
+              <div className="d-waiting"><span className="d-radar"><Icon name="navigation" size={18} /></span><div>
                 <h2>You're online</h2>
                 <p className="d-muted">Looking for {v.name} rides near {here ? placeName(here) : 'you'}…</p>
               </div></div>
             ) : (
-              <div><h2>You're off duty</h2><p className="d-muted">Go on duty to start getting ride requests.</p>
-                <button className="d-primary" disabled={busy || !me} onClick={() => setDuty(true)}>Go on duty</button></div>
+              <div className="d-offduty"><h2>You're off duty</h2><p className="d-muted">Go on duty to start getting ride requests.</p>
+                <button className="btn btn-primary btn-lg btn-block" disabled={busy || !me} onClick={() => setDuty(true)}><Icon name="power" size={17} />Go on duty</button></div>
             )}
-            {error && <p className="d-error">{error}</p>}
+            {error && <p className="error"><Icon name="alert" size={16} />{error}</p>}
           </div>
         )}
 
-        <div className="d-stats stagger">
+        <div className="d-stats">
           <div><small>Today's earnings</small><b>{fmtMoney(earnings)}</b></div>
           <div><small>Rides today</small><b>{todays.length}</b></div>
-          <div><small>Rating</small><b>★ {(me?.rating ?? profile.rating).toFixed(1)}</b></div>
+          <div><small>Rating</small><b>{(me?.rating ?? profile.rating).toFixed(1)}</b></div>
         </div>
-        <button className="d-logout" onClick={() => { void api.setStatus(profile.id, 'OFFLINE').catch(() => {}); onLogout(); }}>Log out</button>
       </section>
+      </div>
     </div>
   );
 }
@@ -388,7 +419,7 @@ function RideRequest({ trip, pos, busy, error, onAccept, onDecline }: {
           <div className="d-kicker">New {vehicle(trip.vehicleType).name} request</div>
           <div className="d-amount">{fmtMoney(trip.fare.totalFare)}</div>
           <div className="d-muted">{trip.paymentMethod === 'UPI' ? 'UPI' : 'Cash'} · {fmtKm(tripKm)} trip
-            {trip.fare.surgeMultiplier > 1 && <span className="d-peak"> · ⚡ {trip.fare.surgeMultiplier.toFixed(1)}×</span>}</div>
+            {trip.fare.surgeMultiplier > 1 && <span className="d-peak"> · Peak {trip.fare.surgeMultiplier.toFixed(1)}×</span>}</div>
         </div>
         <svg className="d-timer" width="64" height="64" viewBox="0 0 64 64" aria-label={`${Math.ceil(left / 1000)} seconds left`}>
           <circle cx="32" cy="32" r={R} className="d-timer-track" />
@@ -402,10 +433,10 @@ function RideRequest({ trip, pos, busy, error, onAccept, onDecline }: {
         <div className="d-leg"><span className="d-dot drop" /><div><small>DROP</small>{placeName(trip.dropoff)}{trip.dropoff.address && <em className="d-addr">{trip.dropoff.address}</em>}</div></div>
       </div>
       <div className="d-actions d-request-actions">
-        <button className="d-ghost" disabled={busy} onClick={onDecline}>Decline</button>
-        <button className="d-primary d-accept btn-glow" disabled={busy || left === 0} onClick={onAccept}>Accept</button>
+        <button className="btn btn-secondary btn-lg" disabled={busy} onClick={onDecline}>Decline</button>
+        <button className="btn btn-success btn-lg" disabled={busy || left === 0} onClick={onAccept}><Icon name="check" size={18} />Accept</button>
       </div>
-      {error && <p className="d-error">{error}</p>}
+      {error && <p className="error"><Icon name="alert" size={16} />{error}</p>}
     </div>
   );
 }
@@ -415,11 +446,12 @@ function NavButtons({ gpsOn, driving, busy, canDrive, onDrive, onArrive, arriveL
   gpsOn: boolean; driving: boolean; busy: boolean; canDrive: boolean;
   onDrive: () => void; onArrive: () => void; arriveLabel: string;
 }) {
-  if (gpsOn) return <p className="d-muted">Follow the yellow route. Your position updates from GPS.</p>;
+  if (gpsOn) return <p className="d-muted">Follow the blue route. Your position updates from GPS.</p>;
   return (
     <>
-      <button className="d-primary" disabled={!canDrive} onClick={onDrive}>{driving ? 'Pause' : 'Navigate (demo drive)'}</button>
-      <button className="d-ghost" disabled={busy} onClick={onArrive}>{arriveLabel}</button>
+      <button className="btn btn-primary btn-lg btn-block" disabled={!canDrive} onClick={onDrive}>
+        <Icon name="navigation" size={17} />{driving ? 'Pause' : 'Navigate (demo drive)'}</button>
+      <button className="btn btn-secondary btn-block" disabled={busy} onClick={onArrive}>{arriveLabel}</button>
     </>
   );
 }

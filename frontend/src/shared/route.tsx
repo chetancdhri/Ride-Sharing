@@ -89,22 +89,22 @@ export function useRoute(from: GeoPoint | null | undefined, to: GeoPoint | null 
 }
 
 /**
- * A route drawn like the ride apps do: a dark casing under a glowing coloured line, with light "flow" dashes
+ * A route drawn like the ride apps do: a white casing under a coloured line, with light "flow" dashes
  * travelling towards the destination. Dashed and still when only estimated.
  */
-export function RouteLine({ points, color = '#ff6a5e', estimated = false, weight = 5 }: {
+export function RouteLine({ points, color = '#1a56db', estimated = false, weight = 5 }: {
   points?: [number, number][]; color?: string; estimated?: boolean; weight?: number;
 }) {
   if (!points || points.length < 2) return null;
   return (
     <>
       {!estimated && <Polyline positions={points} interactive={false}
-                               pathOptions={{ color: '#080a14', weight: weight + 5, opacity: 0.75, lineCap: 'round', lineJoin: 'round' }} />}
+                               pathOptions={{ color: '#ffffff', weight: weight + 4, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }} />}
       <Polyline positions={points} interactive={false}
                 pathOptions={{ color, weight, opacity: 0.95, lineCap: 'round', lineJoin: 'round',
                                dashArray: estimated ? '2 9' : undefined, className: 'route-line' }} />
       {!estimated && <Polyline positions={points} interactive={false}
-                               pathOptions={{ color: '#fff', weight: Math.max(2, weight - 3), opacity: 0.85, lineCap: 'round',
+                               pathOptions={{ color: '#fff', weight: Math.max(2, weight - 3), opacity: 0.6, lineCap: 'round',
                                               className: 'route-flow' }} />}
     </>
   );

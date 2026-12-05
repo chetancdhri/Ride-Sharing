@@ -1,37 +1,35 @@
 import type { ReactNode } from 'react';
 import type { DriverStatus, TripStatus } from './api';
-import { STATUS } from './colors';
-import { driverColor } from './icons';
+import { Icon, type IconName } from './Icon';
 
-const TRIP_STATUS: Record<TripStatus, { label: string; color: string; glyph: string }> = {
-  REQUESTED: { label: 'Finding driver', color: STATUS.info, glyph: '◌' },
-  DRIVER_ASSIGNED: { label: 'Driver on the way', color: STATUS.info, glyph: '➜' },
-  IN_PROGRESS: { label: 'On ride', color: STATUS.info, glyph: '▶' },
-  COMPLETED: { label: 'Completed', color: STATUS.good, glyph: '✓' },
-  CANCELLED: { label: 'Cancelled', color: STATUS.neutral, glyph: '–' },
-  NO_DRIVER_FOUND: { label: 'No driver found', color: STATUS.critical, glyph: '✕' },
+type Tone = 'good' | 'warn' | 'bad' | 'info' | 'neutral';
+
+export function Badge({ tone = 'neutral', icon, children, title }: {
+  tone?: Tone; icon?: IconName; children: ReactNode; title?: string;
+}) {
+  return <span className={`badge badge-${tone}`} title={title}>{icon && <Icon name={icon} size={13} />}{children}</span>;
+}
+
+const TRIP_STATUS: Record<TripStatus, { label: string; tone: Tone; icon: IconName }> = {
+  REQUESTED: { label: 'Finding driver', tone: 'info', icon: 'search' },
+  DRIVER_ASSIGNED: { label: 'Driver on the way', tone: 'info', icon: 'navigation' },
+  IN_PROGRESS: { label: 'On ride', tone: 'info', icon: 'route' },
+  COMPLETED: { label: 'Completed', tone: 'good', icon: 'check' },
+  CANCELLED: { label: 'Cancelled', tone: 'neutral', icon: 'minusCircle' },
+  NO_DRIVER_FOUND: { label: 'No driver found', tone: 'bad', icon: 'x' },
 };
 
-/** Colour never carries meaning alone: every pill has a glyph and a text label. */
+/** Colour never carries meaning alone: every badge has an icon and a text label. */
 export function TripStatusPill({ status }: { status: TripStatus }) {
   const s = TRIP_STATUS[status];
-  return (
-    <span className="pill">
-      <span className="pill-dot" style={{ background: s.color }}>{s.glyph}</span>
-      {s.label}
-    </span>
-  );
+  return <Badge tone={s.tone} icon={s.icon}>{s.label}</Badge>;
 }
 
 export function DriverStatusPill({ status, stale }: { status: DriverStatus; stale?: boolean }) {
-  const label = stale ? 'No signal' : status === 'AVAILABLE' ? 'On duty · free' : status === 'BUSY' ? 'On a ride' : 'Off duty';
-  const glyph = stale ? '?' : status === 'AVAILABLE' ? '●' : status === 'BUSY' ? '◆' : '○';
-  return (
-    <span className="pill">
-      <span className="pill-dot" style={{ background: driverColor(status, stale) }}>{glyph}</span>
-      {label}
-    </span>
-  );
+  if (stale) return <Badge tone="neutral" icon="help">No signal</Badge>;
+  if (status === 'AVAILABLE') return <Badge tone="good" icon="checkCircle">Available</Badge>;
+  if (status === 'BUSY') return <Badge tone="warn" icon="route">On a ride</Badge>;
+  return <Badge tone="neutral" icon="power">Off duty</Badge>;
 }
 
 export function Segmented<T extends string>({ value, options, onChange }: {
@@ -49,12 +47,12 @@ export function Segmented<T extends string>({ value, options, onChange }: {
   );
 }
 
-export function Legend({ items }: { items: { color: string; label: string; glyph?: string }[] }) {
+export function Legend({ items }: { items: { color: string; label: string; square?: boolean }[] }) {
   return (
     <div className="legend">
       {items.map((i) => (
         <span key={i.label} className="legend-item">
-          <span className="pill-dot" style={{ background: i.color }}>{i.glyph ?? ''}</span>{i.label}
+          <span className="pill-dot" style={{ background: i.color, borderRadius: i.square ? 2 : undefined }} />{i.label}
         </span>
       ))}
     </div>

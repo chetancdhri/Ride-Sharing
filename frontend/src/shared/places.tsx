@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, type GeoPoint, type Place } from './api';
 import { placeName } from './geo';
+import { Icon, placeIcon } from './Icon';
 
 // Address search and pin addresses for anywhere in India (Google Maps or OpenStreetMap, via pricing-service).
 
@@ -58,21 +59,6 @@ export function useAddress(p: GeoPoint | null | undefined) {
   }, [k]);
   return addr;
 }
-
-const KIND_ICON: Record<string, string> = {
-  station: '🚉', railway: '🚉', 'bus station': '🚌', bus_stop: '🚌', aerodrome: '✈️', airport: '✈️', city: '🏙️',
-  town: '🏘️', village: '🏡', hospital: '🏥', university: '🎓', college: '🎓', school: '🏫', mall: '🛍️',
-  restaurant: '🍽️', hotel: '🏨', place_of_worship: '🛕', park: '🌳', house: '🏠', residential: '🏠',
-  // Google place types
-  'train station': '🚉', 'transit station': '🚉', 'subway station': '🚇', 'light rail station': '🚇',
-  'shopping mall': '🛍️', 'supermarket': '🛒', 'grocery store': '🛒', 'store': '🛍️', 'cafe': '☕', 'bakery': '🥐',
-  'lodging': '🏨', 'hindu temple': '🛕', 'church': '⛪', 'mosque': '🕌', 'gurudwara': '🛕', 'tourist attraction': '📸',
-  'museum': '🏛️', 'bank': '🏦', 'atm': '🏧', 'pharmacy': '💊', 'doctor': '🩺', 'gym': '🏋️', 'movie theater': '🎬',
-  'gas station': '⛽', 'parking': '🅿️', 'route': '🛣️', 'street address': '🏠', 'premise': '🏢', 'apartment complex': '🏢',
-  'corporate office': '🏢', 'sublocality': '🏘️', 'sublocality level 1': '🏘️', 'locality': '🏙️', 'neighborhood': '🏘️',
-  'stadium': '🏟️', 'zoo': '🦁', 'bus stop': '🚌',
-};
-const iconFor = (kind: string) => KIND_ICON[kind] ?? KIND_ICON[kind.replace(/ /g, '_')] ?? KIND_ICON[kind.replace(/_/g, ' ')] ?? '📍';
 
 /**
  * "Where to?" box: type any address, landmark, station or area in India and pick from suggestions.
@@ -150,14 +136,14 @@ export function PlaceSearch({ value, placeholder, near, onPick, onFocus, classNa
       {open && (typing || extra || around.length > 0) && (
         <ul className="ps-list" onMouseDown={(e) => e.preventDefault()}>
           {extra && <li className="ps-extra">{extra}</li>}
-          {busy && !results.length && typing && <li className="ps-note">Searching…</li>}
+          {busy && !results.length && typing && <li className="ps-note"><span className="spinner" />Searching…</li>}
           {picking && <li className="ps-note">Finding the exact spot…</li>}
           {typing && !busy && error && <li className="ps-note">{error}</li>}
           {!typing && around.length > 0 && <li className="ps-head">Places nearby</li>}
           {shown.map((p, i) => (
             <li key={p.id ?? `${p.lat},${p.lon},${p.name}`} className={i === hi ? 'on' : ''} onMouseEnter={() => setHi(i)}
                 onClick={() => choose(i)}>
-              <span className="ps-icon">{iconFor(p.kind)}</span>
+              <span className="ps-icon"><Icon name={placeIcon(p.kind)} size={17} /></span>
               <span className="ps-text"><b>{p.name}</b><small>{p.address}</small></span>
             </li>
           ))}

@@ -6,6 +6,7 @@ import type { GeoPoint } from './api';
 import { INDIA_CENTER, INDIA_ZOOM } from './geo';
 import { useLocalStorage } from './hooks';
 import { GOOGLE_KEY, GoogleTiles, useGoogleSession } from './googleTiles';
+import { iconSvg } from './Icon';
 
 // CARTO Voyager basemap (OpenStreetMap data): street names, house-level detail and landmarks across India,
 // at retina resolution. With VITE_CARTO_API_KEY (frontend/.env.local, never committed) the keyed endpoint is
@@ -31,9 +32,9 @@ const ESRI_ATTRIBUTION = 'Imagery &copy; <a href="https://www.esri.com">Esri</a>
 
 export type MapStyle = 'satellite' | 'streets';
 
-/** Satellite or street map, remembered per browser; satellite by default. */
+/** Satellite or street map, remembered per browser; the street map by default. */
 export function useMapStyle() {
-  return useLocalStorage<MapStyle>('safar.mapStyle', () => 'satellite');
+  return useLocalStorage<MapStyle>('safar.mapStyle2', () => 'streets');
 }
 
 export function MapBase({ children, center = INDIA_CENTER, zoom = INDIA_ZOOM, className }: {
@@ -98,7 +99,7 @@ function StyleToggle({ style, onChange }: { style: MapStyle; onChange: (s: MapSt
     if (!b) return;
     const next: MapStyle = style === 'satellite' ? 'streets' : 'satellite';
     b.dataset.next = next;
-    b.innerHTML = next === 'satellite' ? '🛰️ Satellite' : '🗺️ Map';
+    b.innerHTML = next === 'satellite' ? `${iconSvg('globe', 15)}<span>Satellite</span>` : `${iconSvg('map', 15)}<span>Map</span>`;
     b.title = next === 'satellite' ? 'Show satellite imagery' : 'Show the street map';
   }, [style]);
   return null;
