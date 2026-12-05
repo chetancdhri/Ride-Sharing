@@ -32,7 +32,7 @@ function Hero() {
   return (
     <div className="d-hero">
       <div className="d-brand"><span className="d-logo">S</span>Safar <b>Partner</b></div>
-      <h1>Drive with Safar.<br />Earn on your own time.</h1>
+      <h1>Drive with Safar.<br /><span className="grad-text">Earn on your own time.</span></h1>
       <p>Zero commission on your first 10 rides. Daily payouts to your bank.</p>
     </div>
   );
@@ -120,7 +120,7 @@ function Onboarding({ id, name, phone, onDone }: { id: string; name: string; pho
       <form className="d-form" onSubmit={submit}>
         <p className="d-fine">Signed in as {name || 'Partner'} · +91 {phone}</p>
         <div className="d-label">Vehicle</div>
-        <div className="d-vehicles">
+        <div className="d-vehicles stagger">
           {VEHICLES.map((v) => (
             <button type="button" key={v.type} className={type === v.type ? 'on' : ''} onClick={() => setType(v.type)}>
               <VehicleArt type={v.type} size={52} /><span>{v.name}</span>
@@ -257,7 +257,7 @@ function Dashboard({ profile, onLogout }: { profile: Profile; onLogout: () => vo
           <MapClick onClick={(p) => { if (!gpsOn) { setDriving(false); void moveTo(p); } }} />
           <FitTo frameKey={`${current?.id ?? 'idle'}-${current?.status ?? ''}-${pos ? 'p' : ''}`}
                  points={[pos, current?.pickup, current?.status === 'IN_PROGRESS' ? current.dropoff : null].filter(Boolean) as GeoPoint[]} />
-          {current && <RouteLine points={nav.ahead} color="#ffc61a" estimated={nav.route?.source !== 'road'} weight={6} />}
+          {current && <RouteLine points={nav.ahead} color="#ffa53a" estimated={nav.route?.source !== 'road'} weight={6} />}
           {current && <Marker position={[current.pickup.lat, current.pickup.lon]} icon={stopIcon('pickup')}><Tooltip>Pickup · {placeName(current.pickup)}</Tooltip></Marker>}
           {current?.status === 'IN_PROGRESS' && <Marker position={[current.dropoff.lat, current.dropoff.lon]} icon={stopIcon('drop')}><Tooltip>Drop · {placeName(current.dropoff)}</Tooltip></Marker>}
           {gpsOn && gps.fix && <Circle center={[gps.fix.lat, gps.fix.lon]} radius={gps.fix.accuracy}
@@ -352,7 +352,7 @@ function Dashboard({ profile, onLogout }: { profile: Profile; onLogout: () => vo
           </div>
         )}
 
-        <div className="d-stats">
+        <div className="d-stats stagger">
           <div><small>Today's earnings</small><b>{fmtMoney(earnings)}</b></div>
           <div><small>Rides today</small><b>{todays.length}</b></div>
           <div><small>Rating</small><b>★ {(me?.rating ?? profile.rating).toFixed(1)}</b></div>
@@ -397,7 +397,7 @@ function RideRequest({ trip, pos, busy, error, onAccept, onDecline }: {
       </div>
       <div className="d-actions d-request-actions">
         <button className="d-ghost" disabled={busy} onClick={onDecline}>Decline</button>
-        <button className="d-primary d-accept" disabled={busy || left === 0} onClick={onAccept}>Accept</button>
+        <button className="d-primary d-accept btn-glow" disabled={busy || left === 0} onClick={onAccept}>Accept</button>
       </div>
       {error && <p className="d-error">{error}</p>}
     </div>

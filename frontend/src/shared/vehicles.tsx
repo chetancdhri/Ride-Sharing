@@ -23,7 +23,7 @@ export const vehicle = (t: VehicleType) => VEHICLES.find((v) => v.type === t)!;
 export function VehicleArt({ type, size = 56 }: { type: VehicleType; size?: number }) {
   const h = (size * 40) / 64;
   return (
-    <svg viewBox="0 0 64 40" width={size} height={h} aria-hidden="true">
+    <svg className="veh-art" viewBox="0 0 64 40" width={size} height={h} aria-hidden="true">
       {type === 'AUTO' && <>
         {/* Bengaluru auto: green body, yellow top half, black canopy */}
         <path d="M14 10 Q16 5 24 5 H44 Q52 5 54 12 L56 26 H10 L11 16 Q12 11 14 10Z" fill="#1d1d1b" />

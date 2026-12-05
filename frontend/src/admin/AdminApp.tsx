@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { saveSession, signOut, useSession } from '../shared/auth';
 import { Polyline, Rectangle, Tooltip } from 'react-leaflet';
 import { api, auth, type BreakerState, type GeoPoint, type ServiceName, type VehicleType } from '../shared/api';
@@ -46,7 +46,8 @@ function AdminLogin() {
       </header>
       <main className="a-main">
         <form className="a-card a-login" onSubmit={submit}>
-          <h2>Operations sign-in</h2>
+          <div className="a-login-logo">S</div>
+          <h2>Operations <span className="grad-text">sign-in</span></h2>
           <p className="muted small">./run.sh prints the admin password when it starts (also saved in ~/.safar/secrets).</p>
           <input className="a-input" type="password" autoFocus autoComplete="current-password" value={password}
                  placeholder="Admin password" onChange={(e) => setPassword(e.target.value)} />
@@ -116,7 +117,7 @@ function Console() {
       </header>
 
       <main className="a-main">
-        <div className="a-tiles">
+        <div className="a-tiles stagger">
           <Tile label="Drivers online" value={live.length}
                 sub={VEHICLES.map((v) => `${live.filter((d) => d.vehicleType === v.type).length} ${v.name}`).join(' · ')} />
           <Tile label="Rides in progress" value={active.length} sub={`${unmatched} requests went unmatched`} />
@@ -125,7 +126,7 @@ function Console() {
                 sub={`${typeZones.filter((z) => z.surgeMultiplier > 1).length} of ${typeZones.length} active zones in peak`} />
         </div>
 
-        <div className="a-services">
+        <div className="a-services stagger">
           {SERVICES.map((s) => {
             const h = health?.[s.name];
             return (
@@ -274,10 +275,31 @@ function Tile({ label, value, sub }: { label: string; value: number | string; su
   return (
     <div className="a-card a-tile">
       <div className="a-tile-label">{label}</div>
-      <div className="a-tile-value">{value}</div>
+      <div className="a-tile-value">{typeof value === 'number' ? <CountUp to={value} /> : value}</div>
       <div className="muted small">{sub}</div>
     </div>
   );
+}
+
+/** Counts smoothly to each new value instead of jumping. */
+function CountUp({ to }: { to: number }) {
+  const [shown, setShown] = useState(to);
+  const from = useRef(to);
+  useEffect(() => {
+    const start = from.current;
+    if (start === to || window.matchMedia('(prefers-reduced-motion: reduce)').matches) { setShown(to); from.current = to; return; }
+    const t0 = performance.now();
+    let raf = 0;
+    const tick = (t: number) => {
+      const k = Math.min(1, (t - t0) / 700);
+      const eased = 1 - Math.pow(1 - k, 3);
+      setShown(Math.round(start + (to - start) * eased));
+      if (k < 1) raf = requestAnimationFrame(tick); else from.current = to;
+    };
+    raf = requestAnimationFrame(tick);
+    return () => { cancelAnimationFrame(raf); from.current = to; };
+  }, [to]);
+  return <>{shown.toLocaleString('en-IN')}</>;
 }
 
 function HealthPill({ status }: { status?: string }) {
@@ -316,7 +338,7 @@ function TripRoute({ from, to }: { from: GeoPoint; to: GeoPoint }) {
   const { route } = useRoute(from, to);
   if (!route) return null;
   return <Polyline positions={route.points} interactive={false}
-                   pathOptions={{ color: '#191919', weight: 3, opacity: 0.35, dashArray: route.source === 'road' ? undefined : '4 6' }} />;
+                   pathOptions={{ color: '#c9b8ff', weight: 3, opacity: 0.55, dashArray: route.source === 'road' ? undefined : '4 6' }} />;
 }
 
 const haversine = (d: { latitude: number; longitude: number }, c: { lat: number; lon: number }) => {

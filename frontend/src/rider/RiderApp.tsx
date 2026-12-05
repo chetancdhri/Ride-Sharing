@@ -45,8 +45,17 @@ function SignIn() {
         <a className="r-link" href="/driver/">Drive with Safar →</a>
       </header>
       <div className="r-signin">
+        <div className="r-scene" aria-hidden>
+          <span className="r-orb r-orb-1" /><span className="r-orb r-orb-2" />
+          <div className="r-float r-float-1"><VehicleArt type="AUTO" size={86} /></div>
+          <div className="r-float r-float-2"><VehicleArt type="BIKE" size={70} /></div>
+          <div className="r-float r-float-3"><VehicleArt type="CAB" size={78} /></div>
+          <svg className="r-road" viewBox="0 0 800 400" preserveAspectRatio="none">
+            <path d="M-20 330 C 180 250, 300 380, 480 290 S 760 180, 840 240" />
+          </svg>
+        </div>
         <form className="r-card r-signin-card" onSubmit={submit}>
-          <h1 className="r-title">Bike, Auto or Cab.<br />Book in seconds.</h1>
+          <h1 className="r-title">Bike, Auto or Cab.<br /><span className="grad-text">Book in seconds.</span></h1>
           <p className="muted">Sign in with your mobile number to book rides anywhere in India.</p>
           <label className="r-field">Your name
             <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Priya Sharma"
@@ -70,7 +79,7 @@ function SignIn() {
             </>
           )}
           {login.error && <p className="error">{login.error}</p>}
-          <button className="r-book" disabled={login.busy}>
+          <button className="r-book btn-glow" disabled={login.busy}>
             {login.busy ? 'Please wait…' : login.sent ? 'Verify and sign in' : 'Send code'}
           </button>
           {login.sent
@@ -227,7 +236,7 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
         <aside className="r-panel">
           {!tripId ? (
             <section className="r-card">
-              <h1 className="r-title">Where to?</h1>
+              <h1 className="r-title">Where <span className="grad-text">to?</span></h1>
               <div className="r-route">
                 <Stop kind="pickup" label="Pickup" value={pickup} active={editing === 'pickup'} near={pickup}
                       placeholder="Search pickup: area, street, landmark"
@@ -250,7 +259,7 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
 
               {pickup && drop && (
                 <>
-                  <ul className="r-options">
+                  <ul className="r-options stagger">
                     {VEHICLES.map((v) => {
                       const q = quotes[v.type];
                       const near = nearby?.[v.type] ?? [];
@@ -280,7 +289,7 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
                       </button>
                     ))}
                   </div>
-                  <button className="r-book" disabled={booking || !selectedQuote || locatingStop} onClick={book}>
+                  <button className="r-book btn-glow" disabled={booking || !selectedQuote || locatingStop} onClick={book}>
                     {booking ? 'Booking…' : `Book ${vehicle(selected).name}${selectedQuote ? ` · ${fmtMoney(selectedQuote.totalFare)}` : ''}`}
                   </button>
                   {selectedQuote && <p className="r-note">Includes taxes. {selectedQuote.distanceKm.toFixed(1)} km{selectedQuote.routeSource === 'road' ? ' by road' : ''} · about {selectedQuote.durationMinutes} min ride.</p>}
@@ -301,7 +310,7 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
           <section className="r-card">
             <h2 className="r-h2">Your rides</h2>
             {!history?.length ? <p className="muted small">Your rides will show up here.</p> : (
-              <ul className="r-history">
+              <ul className="r-history stagger">
                 {history.map((t) => (
                   <li key={t.id} onClick={() => setTripId(t.id)}>
                     <VehicleArt type={t.vehicleType} size={36} />
@@ -332,15 +341,15 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
             ))}
             {shownDrop && trip?.status !== 'IN_PROGRESS' && (
               <RouteLine points={ride.route?.points} estimated={ride.route?.source !== 'road'}
-                         color={driverLeg ? '#8a8a8a' : '#191919'} weight={driverLeg ? 4 : 5} />
+                         color={driverLeg ? '#8a8fb0' : '#ff6a5e'} weight={driverLeg ? 4 : 5} />
             )}
             {driverLeg && <RouteLine points={leg.ahead} estimated={leg.route?.source !== 'road'}
-                                     color={trip.status === 'IN_PROGRESS' ? '#191919' : '#1e9e5a'} />}
+                                     color={trip.status === 'IN_PROGRESS' ? '#ff6a5e' : '#2fe39a'} />}
             {shownPickup && <Pin point={shownPickup} kind="pickup" draggable={!tripId} onMove={(p) => void onMap(p, 'pickup')} />}
             {shownDrop && <Pin point={shownDrop} kind="drop" draggable={!tripId} onMove={(p) => void onMap(p, 'drop')} />}
             {active && trip.status !== 'REQUESTED' && driver && driverPos && (
               <MovingMarker key={driver.driverId} position={[driverPos.lat, driverPos.lon]} duration={1400} zIndexOffset={1000}
-                            icon={driverIcon(driver.vehicleType, '#191919', true)}>
+                            icon={driverIcon(driver.vehicleType, '#8c5cff', true)}>
                 <Tooltip>{driver.name ?? driver.driverId} · {driver.vehicleNumber}</Tooltip>
               </MovingMarker>
             )}
