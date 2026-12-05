@@ -44,6 +44,17 @@ class TripServiceTest {
     }
 
     @Test
+    void supportCancellationIsRecordedAsSuch() {
+        when(kafka.send(anyString(), anyString(), anyString())).thenReturn(new CompletableFuture<>());
+        repo.save(TripTest.requested());
+
+        Trip t = service.cancel("t1", CancelReason.SUPPORT_CANCELLED);
+
+        assertThat(t.status()).isEqualTo(TripStatus.CANCELLED);
+        assertThat(t.failureReason()).isEqualTo("SUPPORT_CANCELLED");
+    }
+
+    @Test
     void duplicateMatchEventIsIgnored() {
         repo.save(TripTest.requested());
         service.onDriverMatched("t1", "d1", 3);

@@ -62,6 +62,31 @@ public class DriverController {
                 : ResponseEntity.notFound().build();
     }
 
+    /** Admin: ids of suspended partners. */
+    @GetMapping("/suspended")
+    public java.util.Set<String> suspended() {
+        Caller c = Caller.current();
+        c.require(c.isAdmin());
+        return locationService.suspendedIds();
+    }
+
+    /** Admin: suspend a partner (PUT) or reinstate them (DELETE). */
+    @PutMapping("/{driverId}/suspension")
+    public ResponseEntity<Void> suspend(@PathVariable String driverId) {
+        Caller c = Caller.current();
+        c.require(c.isAdmin());
+        locationService.suspend(driverId);
+        return ResponseEntity.noContent().build();
+    }
+
+    @DeleteMapping("/{driverId}/suspension")
+    public ResponseEntity<Void> reinstate(@PathVariable String driverId) {
+        Caller c = Caller.current();
+        c.require(c.isAdmin());
+        locationService.reinstate(driverId);
+        return ResponseEntity.noContent().build();
+    }
+
     @GetMapping
     public List<com.rideshare.location.domain.DriverView> all() {
         return locationService.findAll();
@@ -78,6 +103,11 @@ public class DriverController {
                                      @RequestParam(defaultValue = "AUTO") VehicleType vehicleType,
                                      @RequestParam(defaultValue = "10") int limit) {
         return locationService.findNearby(lat, lon, radiusKm, vehicleType, limit);
+    }
+
+    @ExceptionHandler(LocationService.SuspendedException.class)
+    public ProblemDetail suspendedPartner(LocationService.SuspendedException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, e.getMessage());
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

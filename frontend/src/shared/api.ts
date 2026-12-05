@@ -34,7 +34,7 @@ export interface Trip {
   /** Only present in the rider-facing view; the driver must ask the rider for it. */
   otp: string | null;
   driverId: string | null; pickupEtaMinutes: number | null;
-  /** NO_DRIVERS_AVAILABLE, LOCATION_SERVICE_UNAVAILABLE, MATCH_TIMEOUT, RIDER_CANCELLED or RIDER_NO_SHOW */
+  /** NO_DRIVERS_AVAILABLE, LOCATION_SERVICE_UNAVAILABLE, MATCH_TIMEOUT, RIDER_CANCELLED, RIDER_NO_SHOW or SUPPORT_CANCELLED */
   failureReason: string | null;
   /** Stars (1-5) the rider gave after the ride. */
   rating: number | null;
@@ -181,6 +181,13 @@ export const api = {
     }),
   setStatus: (id: string, status: DriverStatus) =>
     http<void>(`/api/v1/drivers/${encodeURIComponent(id)}/status`, { method: 'PUT', body: JSON.stringify({ status }) }),
+
+  /** Admin: partners who may not go on duty. */
+  suspendedDrivers: () => http<string[]>('/api/v1/drivers/suspended'),
+  suspendDriver: (id: string) =>
+    http<void>(`/api/v1/drivers/${encodeURIComponent(id)}/suspension`, { method: 'PUT' }),
+  reinstateDriver: (id: string) =>
+    http<void>(`/api/v1/drivers/${encodeURIComponent(id)}/suspension`, { method: 'DELETE' }),
 
   /** Actuator health returns 503 with a body when DOWN, so read the body either way. */
   health: async (svc: ServiceName): Promise<string> => {

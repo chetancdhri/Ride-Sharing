@@ -100,9 +100,9 @@ Three separate apps built from one Vite multi-page project, sharing only the API
 
 | Portal | URL | What it does |
 |---|---|---|
-| **Safar, traveller app** | `/` | "Where to?" **search any address, landmark, station or area in India** (suggestions as you type, nearest first), tap the map, or drag a pin to the exact spot; every pin gets its real address. The header shows your city. Every ride option (Bike, Auto, Mini, Prime Sedan) with its ₹ fare, how many minutes away the nearest driver is, and a *Peak* tag. Pay by UPI or Cash. While searching it animates; once assigned it shows the **OTP**, the driver's name, ★ rating and **number plate**, and the vehicle gliding along the road towards you, with the route still ahead of it and the road distance left. *Use my current location* sets the pickup from the phone's or laptop's GPS. At the end it shows what to pay and asks for a **1–5 star rating**. Sign-in with name and +91 mobile number; ride history follows the number. |
-| **Safar Partner, driver app** | `/driver/` | Mobile-first, dark. Sign up with name, +91 mobile number, vehicle type and registration (e.g. `KA 05 AB 4321`). Go **on duty / off duty**. **GPS ON** uses the phone's live location (sent every 15 m moved or 4 s); with GPS off, tap the map to move, or press *Navigate (demo drive)* and the vehicle drives itself along the road route. The yellow line is the road route to the pickup, then to the drop. A **ride request** pops up with fare, payment, distance to pickup and a 20-second countdown: *Accept* or *Decline*. *Reached pickup* → enter the rider's **OTP** → *Start ride* → *Reached drop* → *End ride* → **"Collect cash ₹123"** or **"Paid via UPI"**. If the rider never turns up, *Rider didn't come* cancels the ride and frees the driver. Today's earnings, rides and the rating riders gave. |
-| **Safar Admin** | `/admin/` | Drivers online per vehicle type, rides in progress, completed rides and gross fares in ₹, peak pricing. Health of all 4 services and live **circuit-breaker** state. A live **map of India** per vehicle type (jump to any city; driver counts per city) with a **peak-pricing heatmap** by geohash zone, and tables of zones, rides (with ratings and cancel reasons) and drivers. |
+| **Safar, traveller app** | `/` | "Where to?" **search any address, landmark, station or area in India** (suggestions as you type, nearest first), tap the map, or drag a pin to the exact spot; every pin gets its real address. **Saved places**: save a pickup or drop as *Home* or *Work*, and recent destinations appear as one-tap chips. Every ride option (Bike, Auto, Mini, Prime Sedan) with its ₹ fare, how many minutes away the nearest driver is, and a *Peak* tag; **Fare details** breaks the fare into ride fare and peak pricing. Pay by UPI or Cash. Once assigned it shows the **OTP**, the driver's name, rating and **number plate**, and the vehicle moving along the road towards you. **Share ride** sends the driver, vehicle and route through the phone's share sheet (or copies them), and **Emergency 112** calls the emergency number. Cancelling asks for confirmation. At the end it shows what to pay, asks for a **1–5 star rating**, and offers a **receipt** to print or save as PDF (also for any past ride in *Recent rides*). Sign-in with name and +91 mobile number; ride history follows the number. |
+| **Safar Partner, driver app** | `/driver/` | Two-step sign-up: verify the +91 mobile number, then vehicle type and registration (e.g. `KA 05 AB 4321`). **On duty / Off duty** switch in the top bar. **GPS on** uses the phone's live location (sent every 15 m moved or 4 s); with GPS off, tap the map to move, or press *Navigate (demo drive)* and the vehicle drives itself along the road route. The blue line is the road route to the pickup, then to the drop, and **Navigate in Google Maps** opens turn-by-turn directions. A **ride request** vibrates the phone, plays a tone and shows fare, payment, distance to pickup and a 20-second countdown: *Accept* or *Decline*. *Reached pickup* → enter the rider's **OTP** → *Start ride* → *Reached drop* → *End ride* → **"Collect cash ₹123"** or **"Paid via UPI"**. If the rider never turns up, *Rider didn't come* cancels the ride and frees the driver. The **Earnings** tab shows today, 7 days or 30 days: total, cash collected versus UPI, a 7-day chart and every completed ride. |
+| **Safar Admin** | `/admin/` | Sidebar with four pages. **Overview**: partners online per vehicle type, rides in progress, completed rides and gross fares in ₹, peak pricing, a **Needs attention** list (services down, open breakers, rides stuck for over 10 minutes, travellers waiting), a live **map of India** per vehicle type with a **peak-pricing heatmap**, pricing zones and a 7-day chart of rides and fares. **Rides**: search by place, partner or ride id, filter by status and vehicle, **export CSV**, and open a ride to see its details, **cancel** it (recorded as cancelled by Safar support) or end a stuck ride. **Partners**: every registered partner with mobile number, vehicle, rating, rides, earnings and last seen; **suspend** a partner (taken off duty and kept out of matching) and reinstate them. **Services**: health of all 4 services and live **circuit-breaker** state. |
 
 **Registered partners only.** The location service accepts locations only from registered partners (ids
 `partner-<mobile>`, created by signing up in the partner app with a login code), and lists and matches only them.
@@ -126,9 +126,9 @@ cached in Redis and behind a `geocoding` circuit breaker; if it can't be reached
 list of 78 Indian cities and pins are named "Near <city>". Set `GEOCODER_URL` to use your own Photon. Every pickup
 and drop keeps the exact coordinates where the pin was put, with its address, which the driver sees on the ride
 request. Rides must start and end in India and be at most 150 km (straight line) apart; the API refuses others
-with a clear reason. **Satellite map by default**: Esri World Imagery (sub-metre satellite and aerial photos of Indian cities)
+with a clear reason. **Street map by default** (CARTO Voyager), with a satellite option: Esri World Imagery (sub-metre satellite and aerial photos of Indian cities)
 with road and place-name overlays, zoomable to 21, so a pickup can be placed on the right gate or building. The
-**🗺️ Map / 🛰️ Satellite** button (bottom-left of every map) switches to the CARTO Voyager street map; the choice is
+**Map / Satellite** button (bottom-left of every map) switches between the two; the choice is
 remembered. To use your own imagery provider, set `VITE_SATELLITE_TILE_URL` in `frontend/.env.local` (see
 `.env.example`).
 
@@ -165,7 +165,7 @@ With Docker: `GOOGLE_MAPS_API_KEY=... docker compose up --build`.
 Map: Leaflet with CARTO/OpenStreetMap tiles; a plain grid shows if tiles can't load. To use your own CARTO key
 (Voyager style), put `VITE_CARTO_API_KEY=...` in `frontend/.env.local` (git-ignored; see `.env.example`), or
 `export CARTO_API_KEY=...` before `docker compose up --build`. Without a key the public tiles are used.
-Colour rules: driver and breaker states use reserved status colours, always paired with a glyph and label;
+Colour rules: driver and breaker states use reserved status colours, always paired with an icon and a text label;
 surge uses a single-hue sequential ramp with a legend.
 
 ## Request flow
@@ -328,6 +328,8 @@ PUT  :8081/api/v1/drivers/{id}/location   {"latitude":12.976,"longitude":77.607,
                                            "name":"Ramesh Kumar","vehicleNumber":"KA 01 AB 1234"}
 PUT  :8081/api/v1/drivers/{id}/status     {"status":"OFFLINE"}
 GET  :8081/api/v1/drivers                 GET :8081/api/v1/drivers/{id}
+PUT|DELETE :8081/api/v1/drivers/{id}/suspension   # admin: suspend / reinstate a partner
+GET  :8081/api/v1/drivers/suspended       # admin: suspended partner ids
 GET  :8081/api/v1/drivers/nearby?lat=..&lon=..&radiusKm=3&vehicleType=AUTO
 grpcurl -plaintext -d '{"latitude":12.975,"longitude":77.606,"radius_km":3,"limit":5,"vehicle_type":"AUTO"}' \
         localhost:9090 rideshare.location.v1.LocationService/FindNearbyDrivers
@@ -355,6 +357,7 @@ POST :8080/api/v1/trips/{id}/decline     {"driverId":"d1"}
 POST :8080/api/v1/trips/{id}/complete
 POST :8080/api/v1/trips/{id}/cancel                          # rider cancels before the ride starts
 POST :8080/api/v1/trips/{id}/cancel      {"driverId":"d1"}   # assigned driver reports a rider no-show
+# (an admin calling cancel records SUPPORT_CANCELLED)
 POST :8080/api/v1/trips/{id}/rating      {"stars":5}         # once, after COMPLETED
 
 # Admin

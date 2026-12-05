@@ -41,6 +41,8 @@ public class DriverGeoRepository {
 
     static final String HEARTBEAT_KEY = "drivers:heartbeat";
     static final String ALL_DRIVERS_KEY = "drivers:all";
+    /** Partners an admin has suspended: they cannot go on duty or be matched until reinstated. */
+    static final String SUSPENDED_KEY = "drivers:suspended";
     private static final long TOMBSTONE_TTL_SECONDS = 6 * 3600;
 
     /**
@@ -311,6 +313,19 @@ public class DriverGeoRepository {
     }
 
     /** Removes a driver completely: profile, heartbeat and every geo index. */
+    public void suspend(String driverId) {
+        redis.opsForSet().add(SUSPENDED_KEY, driverId);
+    }
+
+    public void reinstate(String driverId) {
+        redis.opsForSet().remove(SUSPENDED_KEY, driverId);
+    }
+
+    public Set<String> suspendedIds() {
+        Set<String> ids = redis.opsForSet().members(SUSPENDED_KEY);
+        return ids == null ? Set.of() : ids;
+    }
+
     public void remove(String driverId) {
         for (VehicleType type : indexedTypes()) {
             redis.opsForZSet().remove(geoKey(type), driverId);

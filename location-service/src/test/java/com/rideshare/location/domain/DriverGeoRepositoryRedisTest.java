@@ -159,4 +159,30 @@ class DriverGeoRepositoryRedisTest {
         repo.updateLocation("d1", VehicleType.AUTO, 12.975, 77.606, 4.9); // app still sends its own value
         assertThat(repo.find("d1").orElseThrow().rating()).isEqualTo(4.0);
     }
+
+    @Test
+    void suspendedPartnersCannotGoOnDutyAndAreNeverMatched() {
+        @SuppressWarnings("unchecked")
+        var kafka = (org.springframework.kafka.core.KafkaTemplate<String, String>) org.mockito.Mockito.mock(
+                org.springframework.kafka.core.KafkaTemplate.class);
+        org.mockito.Mockito.when(kafka.send(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString())).thenReturn(new java.util.concurrent.CompletableFuture<>());
+        var service = new LocationService(repo, kafka, clock);
+        service.setRegisteredDrivers(new RegisteredDrivers(true));
+        repo.updateLocation("partner-1", VehicleType.CAB, 12.976, 77.607, 4.5);
+        repo.updateLocation("partner-2", VehicleType.CAB, 12.9762, 77.6072, 4.5);
+
+        service.suspend("partner-1");
+
+        assertThat(repo.find("partner-1").orElseThrow().status()).isEqualTo(com.rideshare.common.events.DriverStatus.OFFLINE);
+        assertThat(service.findNearby(12.975, 77.606, 5, VehicleType.CAB, 10)).extracting(NearbyDriver::driverId)
+                .containsExactly("partner-2");
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> service.setStatus("partner-1", com.rideshare.common.events.DriverStatus.AVAILABLE))
+                .isInstanceOf(LocationService.SuspendedException.class);
+
+        service.reinstate("partner-1");
+        assertThat(service.setStatus("partner-1", com.rideshare.common.events.DriverStatus.AVAILABLE)).isTrue();
+        assertThat(service.suspendedIds()).isEmpty();
+    }
 }

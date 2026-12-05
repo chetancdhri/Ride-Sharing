@@ -4,5 +4,7 @@ package com.rideshare.trip.domain;
 public enum CancelReason {
     RIDER_CANCELLED,
     RIDER_NO_SHOW,
-    MATCH_TIMEOUT
+    MATCH_TIMEOUT,
+    /** Cancelled by Safar support from the admin console. */
+    SUPPORT_CANCELLED
 }

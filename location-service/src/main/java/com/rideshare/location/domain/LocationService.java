@@ -71,8 +71,41 @@ public class LocationService {
         return status;
     }
 
+    /** Thrown when a suspended partner tries to go on duty. */
+    public static class SuspendedException extends RuntimeException {
+        public SuspendedException() {
+            super("Your Safar partner account is suspended. Please contact Safar support.");
+        }
+    }
+
+    public boolean isSuspended(String driverId) {
+        return repository.suspendedIds().contains(driverId);
+    }
+
+    public java.util.Set<String> suspendedIds() {
+        return repository.suspendedIds();
+    }
+
+    /** Suspends a partner (admin): taken off duty now, and kept off duty and out of matching until reinstated. */
+    public void suspend(String driverId) {
+        repository.suspend(driverId);
+        var d = repository.find(driverId);
+        if (d.isPresent() && d.get().status() == DriverStatus.AVAILABLE) {
+            setStatus(driverId, DriverStatus.OFFLINE);
+        }
+        log.info("Driver {} suspended", driverId);
+    }
+
+    public void reinstate(String driverId) {
+        repository.reinstate(driverId);
+        log.info("Driver {} reinstated", driverId);
+    }
+
     /** Status changes are published too, so pricing sees supply drop the moment a driver is booked. */
     public boolean setStatus(String driverId, DriverStatus status) {
+        if (status == DriverStatus.AVAILABLE && isSuspended(driverId)) {
+            throw new SuspendedException();
+        }
         var snapshot = repository.setStatus(driverId, status);
         snapshot.ifPresent(d -> publishLocation(driverId, d.vehicleType(), status, d.latitude(), d.longitude()));
         return snapshot.isPresent();
@@ -89,6 +122,10 @@ public class LocationService {
 
     public DriverGeoRepository.TransitionResult releaseTrip(String driverId, String tripId) {
         var result = repository.releaseTrip(driverId, tripId);
+        if (result == DriverGeoRepository.TransitionResult.APPLIED && isSuspended(driverId)) {
+            setStatus(driverId, DriverStatus.OFFLINE); // suspended during the ride: off duty once it ends
+            return result;
+        }
         if (result == DriverGeoRepository.TransitionResult.APPLIED) {
             repository.snapshot(driverId).ifPresent(d ->
                     publishLocation(driverId, d.vehicleType(), DriverStatus.AVAILABLE, d.latitude(), d.longitude()));
@@ -114,8 +151,9 @@ public class LocationService {
         if (radiusKm <= 0 || limit <= 0) {
             throw new IllegalArgumentException("radiusKm and limit must be positive");
         }
+        var suspended = repository.suspendedIds();
         return repository.findNearby(lat, lon, radiusKm, type, limit).stream()
-                .filter(d -> registered.allowed(d.driverId())).toList();
+                .filter(d -> registered.allowed(d.driverId()) && !suspended.contains(d.driverId())).toList();
     }
 
     @Scheduled(fixedDelayString = "${location.eviction-interval:PT15S}")

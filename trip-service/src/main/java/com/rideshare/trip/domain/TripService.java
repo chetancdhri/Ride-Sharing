@@ -113,7 +113,12 @@ public class TripService {
 
     /** The rider cancels any time before the ride starts. */
     public Trip cancel(String tripId) {
-        Trip trip = change(tripId, t -> t.cancel(CancelReason.RIDER_CANCELLED.name(), clock.instant()));
+        return cancel(tripId, CancelReason.RIDER_CANCELLED);
+    }
+
+    /** The rider, or support (SUPPORT_CANCELLED), cancels before the ride starts. */
+    public Trip cancel(String tripId, CancelReason reason) {
+        Trip trip = change(tripId, t -> t.cancel(reason.name(), clock.instant()));
         // Cancelled while still offered: the offered driver must be freed too.
         publishEnded(trip.driverId() == null && trip.offer() != null ? trip.withDriver(trip.offer().driverId()) : trip,
                 TripEndedEvent.Outcome.CANCELLED);

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Marker, Tooltip } from 'react-leaflet';
 import { ApiError, api, type GeoPoint, type NearbyDriver, type PaymentMethod, type Quote, type Trip, type VehicleType } from '../shared/api';
 import { FitTo, MapBase, MapClick } from '../shared/MapBase';
@@ -11,7 +12,7 @@ import { signOut, useSession } from '../shared/auth';
 import { useOtpLogin } from '../shared/login';
 import { MovingMarker, RouteLine, currentPosition, useRoute } from '../shared/route';
 import { NumberPlate, VEHICLES, VehicleArt, vehicle } from '../shared/vehicles';
-import { Icon, Logo } from '../shared/Icon';
+import { Icon, Logo, type IconName } from '../shared/Icon';
 import { TripStatusPill } from '../shared/ui';
 
 type Field = 'pickup' | 'drop';
@@ -120,6 +121,8 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
   const [booking, setBooking] = useState(false);
   const [error, setError] = useState<string>();
   const [locating, setLocating] = useState(false);
+  const [saved, setSaved] = useLocalStorage<SavedPlaces>(`safar.saved.${me.id}`, () => ({}));
+  const [fareOpen, setFareOpen] = useState(false);
 
   const useMyLocation = async () => {
     setLocating(true);
@@ -211,7 +214,7 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
   };
 
   const cancel = async () => {
-    if (!trip) return;
+    if (!trip || !confirm('Cancel this ride? No cancellation fee is charged.')) return;
     try { await api.tripAction(trip.id, 'cancel'); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
 
@@ -261,6 +264,8 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
                       placeholder="Where to? Search any place in India"
                       onFocus={() => setEditing('drop')} onPick={(p) => setStop('drop', p)} />
               </div>
+              <QuickPlaces saved={saved} history={history ?? []} field={editing} current={editing === 'pickup' ? pickup : drop}
+                           onPick={(p) => setStop(editing, p)} onSave={setSaved} />
               {!pickup && (
                 <button className="btn-link r-locate" onClick={useMyLocation} disabled={locating}>
                   <Icon name="locate" size={16} />{locating ? 'Finding you…' : 'Use my current location'}
@@ -308,7 +313,15 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
                   <button className="btn btn-primary btn-lg btn-block" disabled={booking || !selectedQuote || locatingStop} onClick={book}>
                     {booking ? 'Booking…' : `Book ${vehicle(selected).name}${selectedQuote ? ` · ${fmtMoney(selectedQuote.totalFare)}` : ''}`}
                   </button>
-                  {selectedQuote && <p className="hint r-note">Includes taxes. {selectedQuote.distanceKm.toFixed(1)} km{selectedQuote.routeSource === 'road' ? ' by road' : ''} · about {selectedQuote.durationMinutes} min ride.</p>}
+                  {selectedQuote && (
+                    <div className="r-fare">
+                      <button className="btn-link" onClick={() => setFareOpen(!fareOpen)} aria-expanded={fareOpen}>
+                        Fare details<Icon name="chevronDown" size={15} className={fareOpen ? 'r-flip' : ''} />
+                      </button>
+                      <span className="hint">{selectedQuote.distanceKm.toFixed(1)} km{selectedQuote.routeSource === 'road' ? ' by road' : ''} · about {selectedQuote.durationMinutes} min</span>
+                    </div>
+                  )}
+                  {selectedQuote && fareOpen && <FareBreakdown q={selectedQuote} />}
                 </>
               )}
               {error && <p className="error"><Icon name="alert" size={16} />{error}</p>}
@@ -316,7 +329,7 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
           ) : (
             <section className="r-section">
               {!trip ? <p className="muted">Loading your ride…</p> : (
-                <RideStatus trip={trip} driver={driver ?? null} driverPos={driverPos} roadKm={leg.aheadKm}
+                <RideStatus trip={trip} driver={driver ?? null} driverPos={driverPos} roadKm={leg.aheadKm} me={me}
                             onCancel={cancel} onDone={() => setTripId(null)} />
               )}
               {error && <p className="error"><Icon name="alert" size={16} />{error}</p>}
@@ -376,8 +389,8 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
   );
 }
 
-function RideStatus({ trip, driver, driverPos, roadKm, onCancel, onDone }: {
-  trip: Trip; driver: import('../shared/api').DriverView | null; driverPos: GeoPoint | null;
+function RideStatus({ trip, driver, driverPos, roadKm, me, onCancel, onDone }: {
+  trip: Trip; driver: import('../shared/api').DriverView | null; driverPos: GeoPoint | null; me: Traveller;
   /** Road distance still ahead of the driver to the current target (pickup, or drop on the ride). */
   roadKm?: number; onCancel: () => void; onDone: () => void;
 }) {
@@ -420,7 +433,9 @@ function RideStatus({ trip, driver, driverPos, roadKm, onCancel, onDone }: {
         <h2 className="r-big">Ride cancelled</h2>
         <p className="muted">{trip.failureReason === 'RIDER_NO_SHOW'
           ? 'Your driver waited at the pickup point but could not find you.'
-          : 'No cancellation fee was charged.'}</p>
+          : trip.failureReason === 'SUPPORT_CANCELLED'
+            ? 'Safar support cancelled this ride. No cancellation fee was charged.'
+            : 'No cancellation fee was charged.'}</p>
         <button className="btn btn-primary btn-lg btn-block" onClick={onDone}>Book a ride</button>
       </div>
     );
@@ -436,6 +451,7 @@ function RideStatus({ trip, driver, driverPos, roadKm, onCancel, onDone }: {
         </div>
         {driver && <p className="muted small">Ride with {driver.name ?? driver.driverId} · {driver.vehicleNumber}</p>}
         <RateDriver trip={trip} name={driver?.name ?? 'your driver'} />
+        <Receipt trip={trip} driver={driver} me={me} />
         <button className="btn btn-primary btn-lg btn-block" onClick={onDone}>Book another ride</button>
       </div>
     );
@@ -483,8 +499,12 @@ function RideStatus({ trip, driver, driverPos, roadKm, onCancel, onDone }: {
         <dt>Pickup</dt><dd>{placeName(trip.pickup)}</dd>
         <dt>Drop</dt><dd>{placeName(trip.dropoff)}</dd>
       </dl>
+      <div className="r-ride-actions">
+        <ShareRide trip={trip} driver={driver} />
+        <a className="btn btn-danger" href="tel:112"><Icon name="phone" size={16} />Emergency 112</a>
+      </div>
       {trip.status === 'DRIVER_ASSIGNED' && <button className="btn btn-secondary btn-block" onClick={onCancel}>Cancel ride</button>}
-      {trip.status === 'IN_PROGRESS' && <p className="r-safety"><Icon name="shield" size={16} />Share ride details with family. Emergency: dial 112.</p>}
+      {trip.status === 'IN_PROGRESS' && <p className="r-safety"><Icon name="shield" size={16} />Share your ride with family or friends so they can follow your trip.</p>}
     </div>
   );
 }
@@ -550,4 +570,129 @@ const shortName = (p: GeoPoint) => {
 function statusWord(s: Trip['status']) {
   return { REQUESTED: 'Searching', DRIVER_ASSIGNED: 'Driver coming', IN_PROGRESS: 'On ride', COMPLETED: 'Completed',
     CANCELLED: 'Cancelled', NO_DRIVER_FOUND: 'No driver' }[s];
+}
+
+interface SavedPlaces { home?: GeoPoint; work?: GeoPoint }
+
+/** One-tap places: Home, Work and recent destinations, for whichever field is being set. */
+function QuickPlaces({ saved, history, field, current, onPick, onSave }: {
+  saved: SavedPlaces; history: Trip[]; field: Field; current: GeoPoint | null;
+  onPick: (p: GeoPoint) => void; onSave: (s: SavedPlaces) => void;
+}) {
+  const savable = current && current.label !== LOCATING ? current : null;
+  const same = (a?: GeoPoint, b?: GeoPoint) => !!a && !!b && haversineKm(a, b) < 0.05;
+  const recents: GeoPoint[] = [];
+  for (const t of history) {
+    const p = t.dropoff;
+    if (![saved.home, saved.work, ...recents].some((x) => same(x, p))) recents.push(p);
+    if (recents.length === 3) break;
+  }
+  const slot = (key: 'home' | 'work', icon: IconName, name: string) => {
+    const p = saved[key];
+    if (!p) {
+      return (
+        <button key={key} className="r-chip r-chip-add" disabled={!savable}
+                title={savable ? `Save "${placeName(savable)}" as ${name}` : `Choose a ${field === 'pickup' ? 'pickup' : 'drop'} first, then save it as ${name}`}
+                onClick={() => savable && onSave({ ...saved, [key]: { ...savable } })}>
+          <Icon name={icon} size={15} />Save as {name}
+        </button>
+      );
+    }
+    return (
+      <span key={key} className="r-chip">
+        <button onClick={() => onPick(p)} title={`${name}: ${p.address ?? placeName(p)}`}><Icon name={icon} size={15} /><b>{name}</b><span>{placeName(p)}</span></button>
+        <button className="r-chip-x" aria-label={`Forget ${name}`} onClick={() => onSave({ ...saved, [key]: undefined })}><Icon name="x" size={13} /></button>
+      </span>
+    );
+  };
+  return (
+    <div className="r-chips" aria-label="Saved and recent places">
+      {slot('home', 'home', 'Home')}
+      {slot('work', 'building', 'Work')}
+      {recents.map((p) => (
+        <span key={`${p.lat},${p.lon}`} className="r-chip">
+          <button onClick={() => onPick(p)} title={p.address ?? placeName(p)}><Icon name="clock" size={15} /><span>{placeName(p)}</span></button>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function FareBreakdown({ q }: { q: import('../shared/api').Quote }) {
+  const peak = q.totalFare - q.baseFare;
+  return (
+    <dl className="r-breakdown">
+      <dt>Ride fare</dt><dd>{fmtMoney(q.baseFare)}</dd>
+      <dt className="sub">Base fare, {q.distanceKm.toFixed(1)} km and {q.durationMinutes} min</dt><dd />
+      {q.surgeMultiplier > 1 && <><dt>Peak pricing ({q.surgeMultiplier.toFixed(1)}×)</dt><dd>{fmtMoney(peak)}</dd></>}
+      <dt className="total">Total</dt><dd className="total">{fmtMoney(q.totalFare)}</dd>
+      <dt className="sub">Taxes included. Fixed before you book: the fare does not change with traffic.</dt><dd />
+    </dl>
+  );
+}
+
+/** Sends the ride details (driver, vehicle, route) through the phone's share sheet, or copies them. */
+function ShareRide({ trip, driver }: { trip: Trip; driver: import('../shared/api').DriverView | null }) {
+  const [copied, setCopied] = useState(false);
+  const text = [
+    `I'm on a Safar ${vehicle(trip.vehicleType).name} ride from ${placeName(trip.pickup)} to ${placeName(trip.dropoff)}.`,
+    driver && `Driver: ${driver.name ?? 'Safar partner'}, vehicle ${driver.vehicleNumber ?? ''}.`,
+    `Booked at ${fmtTime(trip.createdAt)} on ${fmtDate(trip.createdAt)}. Ride id ${trip.id.slice(0, 8)}.`,
+  ].filter(Boolean).join(' ');
+  const share = async () => {
+    try {
+      if (navigator.share) { await navigator.share({ title: 'My Safar ride', text }); return; }
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
+    } catch { /* the person closed the share sheet */ }
+  };
+  return (
+    <button className="btn btn-secondary" onClick={share}>
+      <Icon name={copied ? 'check' : 'users'} size={16} />{copied ? 'Copied ride details' : 'Share ride'}
+    </button>
+  );
+}
+
+/** Printable receipt for a completed ride (print it, or save it as PDF from the print dialog). */
+function Receipt({ trip, driver, me }: { trip: Trip; driver: import('../shared/api').DriverView | null; me: Traveller }) {
+  const [open, setOpen] = useState(false);
+  const f = trip.fare;
+  return (
+    <>
+      <button className="btn btn-secondary btn-block" onClick={() => setOpen(true)}><Icon name="list" size={16} />View receipt</button>
+      {open && createPortal(
+        <div className="r-modal" role="dialog" aria-modal="true" aria-label="Ride receipt" onClick={() => setOpen(false)}>
+          <div className="r-receipt" onClick={(e) => e.stopPropagation()}>
+            <div className="r-receipt-head">
+              <div className="r-brand"><Logo size={28} /><span>Safar</span></div>
+              <div className="r-receipt-meta"><b>Ride receipt</b><span>{fmtDate(trip.updatedAt)}, {fmtTime(trip.updatedAt)}</span></div>
+            </div>
+            <div className="r-receipt-total"><span>Total paid by {trip.paymentMethod === 'UPI' ? 'UPI' : 'cash'}</span><strong>{fmtMoney(f.totalFare)}</strong></div>
+            <dl className="r-breakdown">
+              <dt>Ride fare</dt><dd>{fmtMoney(f.totalFare / (f.surgeMultiplier || 1))}</dd>
+              {f.surgeMultiplier > 1 && <><dt>Peak pricing ({f.surgeMultiplier.toFixed(1)}×)</dt><dd>{fmtMoney(f.totalFare - f.totalFare / f.surgeMultiplier)}</dd></>}
+              <dt className="total">Total (taxes included)</dt><dd className="total">{fmtMoney(f.totalFare)}</dd>
+            </dl>
+            <div className="r-receipt-legs">
+              <div><span className="r-stop-dot pickup" /><div><small>Pickup</small><b>{placeName(trip.pickup)}</b><em>{trip.pickup.address}</em></div></div>
+              <div><span className="r-stop-dot drop" /><div><small>Drop</small><b>{placeName(trip.dropoff)}</b><em>{trip.dropoff.address}</em></div></div>
+            </div>
+            <dl className="r-kv">
+              <dt>Traveller</dt><dd>{me.name} · +91 {me.phone}</dd>
+              <dt>Ride</dt><dd>{vehicle(trip.vehicleType).name} · {f.distanceKm.toFixed(1)} km</dd>
+              {driver && <><dt>Partner</dt><dd>{driver.name ?? driver.driverId} · {driver.vehicleNumber}</dd></>}
+              <dt>Booked</dt><dd>{fmtDate(trip.createdAt)}, {fmtTime(trip.createdAt)}</dd>
+              <dt>Ride id</dt><dd className="r-mono">{trip.id}</dd>
+            </dl>
+            <div className="r-receipt-actions">
+              <button className="btn btn-secondary" onClick={() => setOpen(false)}>Close</button>
+              <button className="btn btn-primary" onClick={() => window.print()}>Print or save as PDF</button>
+            </div>
+          </div>
+        </div>,
+        document.body,
+      )}
+    </>
+  );
 }

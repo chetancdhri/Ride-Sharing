@@ -133,6 +133,58 @@
 .r-pitch-fleet > div { background: #fff; border-radius: 10px; padding: 8px 10px 6px; display: flex; flex-direction: column; align-items: center; gap: 2px; }
 .r-pitch-fleet span { font-size: 11px; font-weight: 600; color: var(--muted); }
 
+
+/* ---------- saved and recent places ---------- */
+.r-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.r-chip { display: inline-flex; align-items: center; max-width: 100%; border: 1px solid var(--line-2); border-radius: 999px; background: var(--surface); overflow: hidden; }
+.r-chip > button { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; padding: 5px 10px; cursor: pointer; color: var(--text); font-size: 13px; min-width: 0; }
+.r-chip > button:hover { background: var(--surface-2); }
+.r-chip > button .ico { color: var(--muted); }
+.r-chip > button span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 150px; color: var(--muted); }
+.r-chip > button b { font-weight: 600; }
+.r-chip .r-chip-x { padding: 5px 8px 5px 2px; color: var(--faint); }
+.r-chip-add { display: inline-flex; align-items: center; gap: 6px; border: 1px dashed var(--line-2); border-radius: 999px; background: none; padding: 5px 10px; cursor: pointer; color: var(--brand); font-size: 13px; font-weight: 500; }
+.r-chip-add:disabled { color: var(--faint); cursor: default; }
+.r-chip-add:hover:not(:disabled) { background: var(--brand-50); }
+
+/* ---------- fare details ---------- */
+.r-fare { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; }
+.r-flip { transform: rotate(180deg); }
+.r-breakdown { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; margin: 10px 0 0; padding: 12px 14px; background: var(--surface-2); border-radius: var(--radius-sm); }
+.r-breakdown dt { color: var(--text); }
+.r-breakdown dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; font-weight: 500; }
+.r-breakdown dt.sub { color: var(--muted); font-size: 12px; margin-top: -4px; }
+.r-breakdown .total { font-weight: 700; border-top: 1px solid var(--line); padding-top: 8px; }
+
+/* ---------- ride actions and receipt ---------- */
+.r-ride-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.r-modal { position: fixed; inset: 0; z-index: 3000; background: rgba(15, 23, 42, .45); display: grid; place-items: center; padding: 16px; animation: fade .15s ease both; }
+.r-receipt { width: 100%; max-width: 440px; max-height: calc(100vh - 32px); overflow: auto; background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow-lg); padding: 24px; display: flex; flex-direction: column; gap: 16px; }
+.r-receipt-head { display: flex; justify-content: space-between; align-items: center; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.r-receipt-meta { display: flex; flex-direction: column; align-items: flex-end; font-size: 13px; }
+.r-receipt-meta span { color: var(--muted); }
+.r-receipt-total { display: flex; justify-content: space-between; align-items: baseline; }
+.r-receipt-total span { color: var(--muted); }
+.r-receipt-total strong { font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.r-receipt .r-breakdown { margin: 0; }
+.r-receipt-legs { border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.r-receipt-legs > div { display: flex; gap: 12px; padding: 10px 12px; align-items: flex-start; }
+.r-receipt-legs > div + div { border-top: 1px solid var(--line); }
+.r-receipt-legs .r-stop-dot { margin-top: 4px; }
+.r-receipt-legs small { display: block; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.r-receipt-legs b { display: block; font-weight: 500; }
+.r-receipt-legs em { display: block; font-style: normal; font-size: 12px; color: var(--muted); }
+.r-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; word-break: break-all; }
+.r-receipt-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+@media print {
+  body * { visibility: hidden; }
+  .r-modal, .r-modal * { visibility: visible; }
+  .r-modal { position: absolute; inset: 0; background: none; display: block; padding: 0; }
+  .r-receipt { box-shadow: none; max-width: none; max-height: none; }
+  .r-receipt-actions { display: none; }
+}
+
 @media (max-width: 900px) {
   .r-app { height: auto; min-height: 100vh; }
   .r-body { grid-template-columns: 1fr; grid-template-rows: 42vh auto; }

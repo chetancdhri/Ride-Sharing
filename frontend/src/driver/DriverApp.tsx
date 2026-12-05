@@ -3,7 +3,8 @@ import { Marker, Tooltip } from 'react-leaflet';
 import { api, type GeoPoint, type Trip, type VehicleType } from '../shared/api';
 import { FitTo, MapBase, MapClick } from '../shared/MapBase';
 import { driverIcon, stopIcon } from '../shared/icons';
-import { fmtKm, fmtMoney, haversineKm, inIndia, placeName } from '../shared/geo';
+import { fmtDate, fmtKm, fmtMoney, fmtTime, haversineKm, inIndia, placeName } from '../shared/geo';
+import { Segmented } from '../shared/ui';
 import { PlaceSearch, describe, useAddress } from '../shared/places';
 import { useLocalStorage, usePoll } from '../shared/hooks';
 import { signOut, useSession } from '../shared/auth';
@@ -181,11 +182,13 @@ function Dashboard({ profile, onLogout }: { profile: Profile; onLogout: () => vo
   const v = vehicle(profile.vehicleType);
 
   const { data: me } = usePoll(() => api.driver(profile.id).catch(() => null), 1500, [profile.id]);
-  const { data: trips } = usePoll(() => api.trips({ driverId: profile.id, limit: 100 }), 1500, [profile.id]);
+  const { data: trips } = usePoll(() => api.trips({ driverId: profile.id, limit: 200 }), 1500, [profile.id]);
+  const [tab, setTab] = useState<'ride' | 'earnings'>('ride');
 
   const current = trips?.find((t) => t.status === 'DRIVER_ASSIGNED' || t.status === 'IN_PROGRESS');
   const { data: offers } = usePoll(() => api.offers(profile.id), 1000, [profile.id]);
   const offer = !current ? offers?.[0] : undefined;
+  useOfferAlert(offer?.id);
   const today = new Date().toDateString();
   const todays = trips?.filter((t) => t.status === 'COMPLETED' && new Date(t.updatedAt).toDateString() === today) ?? [];
   const earnings = todays.reduce((s, t) => s + t.fare.totalFare, 0);
@@ -313,6 +316,11 @@ function Dashboard({ profile, onLogout }: { profile: Profile; onLogout: () => vo
           </div>
           <span className="rating"><Icon name="star" size={14} filled />{(me?.rating ?? profile.rating).toFixed(1)}</span>
         </div>
+
+        <Segmented value={offer && !summary ? 'ride' : tab} onChange={setTab}
+                   options={[{ value: 'ride', label: 'Ride' }, { value: 'earnings', label: 'Earnings' }]} />
+
+        {tab === 'earnings' && !(offer && !summary) ? <Earnings trips={trips ?? []} /> : <>
         {offer && !summary ? (
           <RideRequest trip={offer} pos={pos} busy={busy} error={error}
                        onAccept={() => run(() => api.acceptRide(offer.id, profile.id))}
@@ -335,6 +343,12 @@ function Dashboard({ profile, onLogout }: { profile: Profile; onLogout: () => vo
               <div className="d-leg"><span className="d-dot pickup" /><div><small>PICKUP</small>{placeName(current.pickup)}{current.pickup.address && <em className="d-addr">{current.pickup.address}</em>}</div></div>
               <div className="d-leg"><span className="d-dot drop" /><div><small>DROP</small>{placeName(current.dropoff)}{current.dropoff.address && <em className="d-addr">{current.dropoff.address}</em>}</div></div>
             </div>
+            {target && (
+              <a className="btn btn-secondary btn-block" target="_blank" rel="noreferrer"
+                 href={`https://www.google.com/maps/dir/?api=1&destination=${target.lat},${target.lon}&travelmode=driving`}>
+                <Icon name="navigation" size={16} />Navigate in Google Maps<Icon name="external" size={14} />
+              </a>
+            )}
             <div className="d-facts">
               <div><small>Fare</small><b>{fmtMoney(current.fare.totalFare)}</b></div>
               <div><small>Payment</small><b>{current.paymentMethod === 'UPI' ? 'UPI' : 'Cash'}</b></div>
@@ -394,6 +408,7 @@ function Dashboard({ profile, onLogout }: { profile: Profile; onLogout: () => vo
           <div><small>Rides today</small><b>{todays.length}</b></div>
           <div><small>Rating</small><b>{(me?.rating ?? profile.rating).toFixed(1)}</b></div>
         </div>
+        </>}
       </section>
       </div>
     </div>
@@ -453,5 +468,80 @@ function NavButtons({ gpsOn, driving, busy, canDrive, onDrive, onArrive, arriveL
         <Icon name="navigation" size={17} />{driving ? 'Pause' : 'Navigate (demo drive)'}</button>
       <button className="btn btn-secondary btn-block" disabled={busy} onClick={onArrive}>{arriveLabel}</button>
     </>
+  );
+}
+
+/** A new ride request vibrates the phone and plays a short tone, so it is not missed while driving. */
+function useOfferAlert(offerId: string | undefined) {
+  const last = useRef<string>();
+  useEffect(() => {
+    if (!offerId || offerId === last.current) return;
+    last.current = offerId;
+    try { navigator.vibrate?.([300, 150, 300]); } catch { /* not supported */ }
+    try {
+      const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!Ctx) return;
+      const ctx = new Ctx();
+      [0, 0.25].forEach((at) => {
+        const o = ctx.createOscillator(); const g = ctx.createGain();
+        o.frequency.value = 880; g.gain.setValueAtTime(0.15, ctx.currentTime + at);
+        g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + at + 0.2);
+        o.connect(g).connect(ctx.destination); o.start(ctx.currentTime + at); o.stop(ctx.currentTime + at + 0.2);
+      });
+      setTimeout(() => void ctx.close(), 1000);
+    } catch { /* audio blocked until the partner has tapped the page once */ }
+  }, [offerId]);
+}
+
+type Period = 'today' | 'week' | 'month';
+
+/** Earnings by period: totals, cash to collect versus UPI, a 7-day chart and every completed ride. */
+function Earnings({ trips }: { trips: Trip[] }) {
+  const [period, setPeriod] = useState<Period>('today');
+  const start = new Date(); start.setHours(0, 0, 0, 0);
+  if (period === 'week') start.setDate(start.getDate() - 6);
+  if (period === 'month') start.setDate(start.getDate() - 29);
+  const done = trips.filter((t) => t.status === 'COMPLETED' && new Date(t.updatedAt) >= start);
+  const sum = (xs: Trip[]) => xs.reduce((s, t) => s + t.fare.totalFare, 0);
+  const total = sum(done);
+  const cash = sum(done.filter((t) => t.paymentMethod === 'CASH'));
+  const km = done.reduce((s, t) => s + (t.fare.distanceKm ?? 0), 0);
+  const days = Array.from({ length: 7 }, (_, i) => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - (6 - i)); return d; });
+  const perDay = days.map((d) => sum(trips.filter((t) => t.status === 'COMPLETED' && new Date(t.updatedAt).toDateString() === d.toDateString())));
+  const max = Math.max(1, ...perDay);
+  return (
+    <div className="d-earnings">
+      <Segmented value={period} onChange={setPeriod}
+                 options={[{ value: 'today', label: 'Today' }, { value: 'week', label: '7 days' }, { value: 'month', label: '30 days' }]} />
+      <div className="d-earn-total"><small>Earnings</small><strong>{fmtMoney(total)}</strong>
+        <span className="d-muted">{done.length} ride{done.length === 1 ? '' : 's'} · {km.toFixed(1)} km{done.length ? ` · ${fmtMoney(total / done.length)} per ride` : ''}</span></div>
+      <div className="d-facts">
+        <div><small>Cash collected</small><b>{fmtMoney(cash)}</b></div>
+        <div><small>UPI</small><b>{fmtMoney(total - cash)}</b></div>
+        <div><small>Rides</small><b>{done.length}</b></div>
+      </div>
+      <div className="d-week" aria-label="Earnings over the last 7 days">
+        {days.map((d, i) => (
+          <div key={d.toISOString()} title={`${d.toDateString()}: ${fmtMoney(perDay[i])}`}>
+            <span className="d-week-bar" style={{ height: `${Math.max(3, (perDay[i] / max) * 100)}%` }} />
+            <small>{d.toLocaleDateString('en-IN', { weekday: 'narrow' })}</small>
+          </div>
+        ))}
+      </div>
+      <div>
+        <div className="d-label-row">Completed rides</div>
+        {!done.length ? <p className="d-muted">No completed rides in this period yet.</p> : (
+          <ul className="d-earn-list">
+            {done.map((t) => (
+              <li key={t.id}>
+                <div><b>{placeName(t.pickup)} to {placeName(t.dropoff)}</b>
+                  <span>{fmtDate(t.updatedAt)}, {fmtTime(t.updatedAt)} · {t.paymentMethod === 'UPI' ? 'UPI' : 'Cash'}{t.rating ? ` · rated ${t.rating}` : ''}</span></div>
+                <strong>{fmtMoney(t.fare.totalFare)}</strong>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
   );
 }

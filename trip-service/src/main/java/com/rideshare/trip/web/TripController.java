@@ -131,8 +131,10 @@ public class TripController {
             c.requireDriver(body.driverId());
             return tripService.cancelByDriver(id, body.driverId()).forDriver();
         }
-        c.require(c.isRider(tripService.get(id).riderId()) || c.isAdmin());
-        return tripService.cancel(id);
+        boolean rider = c.isRider(tripService.get(id).riderId());
+        c.require(rider || c.isAdmin());
+        return rider ? tripService.cancel(id)
+                : tripService.cancel(id, com.rideshare.trip.domain.CancelReason.SUPPORT_CANCELLED).forDriver();
     }
 
     /** The driver the trip is offered to takes it. 409 if the offer expired or went to someone else. */
