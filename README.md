@@ -218,6 +218,7 @@ Use two browser windows, or one normal and one private, to be the traveller and 
 |---|---|
 | Anything fails | Run `./run.sh doctor` and read (or share) the report: it lists what holds each port, service health and the errors in every log. |
 | **400 Bad Request** everywhere, or old screens | Old copies of the services were still running from an earlier start. `./run.sh` now stops them and starts the new build; if you started services by hand, stop them first (`./run.sh stop`, or quit the Terminal windows). |
+| "… in use by Docker" | This project's `docker compose up` is still running. Either `docker compose down` and then `./run.sh`, or use Docker only: `docker compose up --build` and open <http://localhost:3000>. |
 | "Port 8080 is needed … another program is using it" | Some other app uses that port. Quit it, or `kill <pid>` as the message says. |
 | "Safar is already running in another Terminal window" | Use that window, or `./run.sh stop`, then start again. |
 | A download fails | Check your internet connection and run `./run.sh` again; finished downloads are kept in `~/.safar`. |

@@ -33,6 +33,47 @@ pid_on_port() { lsof -nP -iTCP:"$1" -sTCP:LISTEN -t 2>/dev/null | head -1; }
 cmd_full() { ps -ww -o command= -p "$1" 2>/dev/null; }
 cmd_of() { cmd_full "$1" | cut -c1-160; }   # for messages
 
+DOCKER_PATTERN='com\.docker|docker-proxy|vpnkit|Docker\.app|containerd|colima|limactl|OrbStack|rancher'
+is_docker() { cmd_full "${1:-0}" | grep -Eq "$DOCKER_PATTERN"; }
+
+docker_help() {
+  cat <<EOF
+   Those ports are published by Docker: most likely this project's own 'docker compose up' is still running.
+   Pick one:
+     * Use ./run.sh: stop the containers, then run ./run.sh again:
+           docker compose down
+       (run it in this folder, or in Docker Desktop: Containers -> stop "ride-sharing")
+     * Use Docker instead:
+           docker compose down && docker compose up --build
+       then open http://localhost:3000  (driver app: /driver/, admin: /admin/)
+EOF
+}
+
+# The app's own ports must be free (or held by an older copy of this project, which is replaced).
+# Docker publishing them means the compose stack is running: say so up front, with what to do.
+check_docker_conflicts() {
+  local busy="" p pid
+  for p in 9090 8080 8081 8082 8083 5173; do
+    port_open "$p" || continue
+    pid="$(pid_on_port "$p")"
+    if [ -n "$pid" ] && is_docker "$pid"; then busy="$busy $p"; fi
+  done
+  [ -z "$busy" ] && return 0
+  die "Ports$busy are in use by Docker.
+$(docker_help)"
+}
+
+# Runs a command, giving up after N seconds (macOS has no 'timeout' command).
+with_timeout() {
+  local t=$1 i=0 p; shift
+  "$@" >/dev/null 2>&1 & p=$!
+  while kill -0 "$p" 2>/dev/null; do
+    if [ $i -ge $((t * 2)) ]; then kill "$p" 2>/dev/null; return 1; fi
+    sleep 0.5; i=$((i + 1))
+  done
+  wait "$p"
+}
+
 # A port is busy. If our own kind of process holds it (an older run of this project), stop it so the fresh
 # build is what runs: old services do not understand the current API and answer 400 Bad Request.
 # Anything else holding the port is someone else's program: say which, and stop.
@@ -49,6 +90,8 @@ free_port() { # port pattern label
     port_open "$1" && die "Could not stop pid $pid on port $1. Run:  kill -9 $pid   and try again."
     return 0
   fi
+  if [ -n "$pid" ] && is_docker "$pid"; then die "Port $1 is needed for $3 but Docker is using it.
+$(docker_help)"; fi
   die "Port $1 is needed for $3 but another program is using it:
      $(printf '%s' "${cmd:-unknown program (pid ${pid:-?})}" | cut -c1-160)
    Quit that program (or run:  kill ${pid:-<pid>}) and run ./run.sh again."
@@ -176,6 +219,11 @@ start_redis() {
 start_kafka() {
   if port_open 9092; then
     if printf '%s' "$(cmd_full "$(pid_on_port 9092)")" | grep -q "kafka"; then ok "Kafka already running on 9092"; return; fi
+    # Something else answers on 9092 (e.g. a Kafka container): fine, if it really is a working Kafka broker.
+    if with_timeout 20 "$KAFKA_DIR/bin/kafka-broker-api-versions.sh" --bootstrap-server localhost:9092; then
+      if is_docker "$(pid_on_port 9092)"; then ok "Kafka already running on 9092 (in Docker)"; else ok "Kafka already running on 9092"; fi
+      return
+    fi
     free_port 9092 "kafka\\.Kafka" "Kafka"
   fi
   free_port 9093 "kafka\\.Kafka" "Kafka controller"
@@ -336,6 +384,7 @@ ensure_java; ensure_maven; ensure_node; ensure_redis; ensure_kafka
 export PATH="$JAVA_HOME/bin:$PATH"
 ok "Java $(java_major "$JAVA_HOME/bin/java"), Node $(node -v), Redis $("$REDIS_SERVER" --version | awk '{print $3}' | tr -d v=), $(basename "$KAFKA_DIR")"
 
+check_docker_conflicts
 start_redis
 start_kafka
 build
