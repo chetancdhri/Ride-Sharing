@@ -31,6 +31,10 @@ public class TripRepository {
         return Optional.ofNullable(trips.computeIfPresent(id, (k, current) -> change.apply(current)));
     }
 
+    public java.util.stream.Stream<Trip> stream() {
+        return trips.values().stream();
+    }
+
     public void delete(String id) {
         trips.remove(id);
     }

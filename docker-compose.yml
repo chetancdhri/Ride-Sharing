@@ -1,4 +1,4 @@
-# docker compose up --build    then    ./scripts/demo.sh
+# docker compose up --build    then open http://localhost:3000   (or run ./scripts/demo.sh)
 services:
   redis:
     image: redis:7-alpine
@@ -59,3 +59,8 @@ services:
       <<: *infra
       PRICING_URL: http://pricing-service:8082
     depends_on: *deps
+
+  frontend:
+    build: ./frontend
+    ports: ["3000:80"]
+    depends_on: [trip-service, location-service, pricing-service, matching-service]

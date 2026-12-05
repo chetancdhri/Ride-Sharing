@@ -130,4 +130,21 @@ class DriverGeoRepositoryRedisTest {
             return now;
         }
     }
+
+    @Test
+    void listsAllKnownDriversWithStatusAndStaleness() {
+        repo.updateLocation("a", VehicleType.CAR, 12.976, 77.607, 4.5);
+        repo.updateLocation("b", VehicleType.BIKE, 12.977, 77.608, null);
+        repo.assignTrip("a", "t1");
+        clock.advance(Duration.ofSeconds(61));
+        repo.updateLocation("b", VehicleType.BIKE, 12.978, 77.609, null);
+
+        var all = repo.findAll();
+        assertThat(all).extracting(DriverView::driverId).containsExactly("a", "b");
+        assertThat(all.get(0).status().name()).isEqualTo("BUSY");
+        assertThat(all.get(0).currentTrip()).isEqualTo("t1");
+        assertThat(all.get(0).stale()).isTrue();
+        assertThat(all.get(1).stale()).isFalse();
+        assertThat(all.get(1).latitude()).isEqualTo(12.978);
+    }
 }

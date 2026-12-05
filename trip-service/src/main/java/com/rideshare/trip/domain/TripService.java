@@ -73,6 +73,17 @@ public class TripService {
         return repository.findById(tripId).orElseThrow(() -> new NoSuchElementException("Trip " + tripId));
     }
 
+    /** Newest first. Any filter left null is ignored; active = not in a terminal state. */
+    public java.util.List<Trip> search(String riderId, String driverId, Boolean active, int limit) {
+        return repository.stream()
+                .filter(t -> riderId == null || riderId.equals(t.riderId()))
+                .filter(t -> driverId == null || driverId.equals(t.driverId()))
+                .filter(t -> active == null || active != t.status().isTerminal())
+                .sorted(java.util.Comparator.comparing(Trip::createdAt).reversed())
+                .limit(Math.max(1, Math.min(limit, 200)))
+                .toList();
+    }
+
     public Trip start(String tripId) {
         return change(tripId, t -> t.transition(TripStatus.IN_PROGRESS, clock.instant()));
     }

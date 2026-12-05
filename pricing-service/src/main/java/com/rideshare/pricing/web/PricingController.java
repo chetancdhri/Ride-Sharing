@@ -36,6 +36,12 @@ public class PricingController {
         return Map.of("zone", zone, "surgeMultiplier", surgeEngine.currentMultiplier(zone));
     }
 
+    /** Active surge zones with their demand/supply, for the ops heatmap. */
+    @GetMapping("/zones")
+    public java.util.List<SurgeEngine.ZoneStats> zones() {
+        return surgeEngine.zones();
+    }
+
     @ExceptionHandler(IllegalArgumentException.class)
     public ProblemDetail badRequest(IllegalArgumentException e) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());

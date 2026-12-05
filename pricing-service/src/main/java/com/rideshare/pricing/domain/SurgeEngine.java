@@ -9,6 +9,12 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.time.Clock;
+import java.time.Instant;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Recomputes surge for every active zone on a fixed cadence, decoupled from both the event
@@ -27,6 +33,12 @@ public class SurgeEngine {
     private final PricingProperties props;
     private final SurgeCalculator calculator;
     private final Clock clock;
+    /** Last computed stats per zone, for the ops dashboard. Per-replica, which is fine for a read-only view. */
+    private final Map<String, ZoneStats> lastStats = new ConcurrentHashMap<>();
+
+    public record ZoneStats(String zone, VehicleType vehicleType, String geohash, long demand, long supply,
+                            double surgeMultiplier, Instant computedAt) {
+    }
 
     public SurgeEngine(SurgeRepository repository, PricingProperties props, Clock clock) {
         this.repository = repository;
@@ -43,6 +55,13 @@ public class SurgeEngine {
         return repository.multiplier(zone);
     }
 
+    public List<ZoneStats> zones() {
+        return lastStats.values().stream()
+                .sorted(Comparator.comparingDouble(ZoneStats::surgeMultiplier).reversed()
+                        .thenComparing(ZoneStats::zone))
+                .toList();
+    }
+
     @Scheduled(fixedDelayString = "${pricing.surge.recompute-interval:PT10S}")
     public void recomputeAll() {
         long now = clock.millis();
@@ -50,12 +69,17 @@ public class SurgeEngine {
         long supplySince = now - props.surge().supplyWindow().toMillis();
         long activeSince = now - Math.max(props.surge().demandWindow().toMillis(),
                 props.surge().supplyWindow().toMillis());
-        for (String zone : repository.activeZones(activeSince)) {
+        Set<String> active = repository.activeZones(activeSince);
+        lastStats.keySet().retainAll(active);
+        for (String zone : active) {
             long demand = repository.demand(zone, demandSince);
             long supply = repository.supply(zone, supplySince);
             double previous = repository.multiplier(zone);
             double next = calculator.next(previous, demand, supply);
             repository.saveMultiplier(zone, next, props.surge().demandWindow().multipliedBy(2));
+            String[] parts = zone.split(":", 2);
+            lastStats.put(zone, new ZoneStats(zone, VehicleType.valueOf(parts[0]), parts[1], demand, supply, next,
+                    clock.instant()));
             if (next != previous) {
                 log.info("Surge zone={} demand={} supply={} multiplier {} -> {}", zone, demand, supply, previous, next);
             }

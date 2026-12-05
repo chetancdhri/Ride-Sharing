@@ -43,6 +43,14 @@ public class TripController {
         return ResponseEntity.accepted().location(URI.create("/api/v1/trips/" + trip.id())).body(trip);
     }
 
+    @GetMapping
+    public java.util.List<Trip> search(@RequestParam(required = false) String riderId,
+                                       @RequestParam(required = false) String driverId,
+                                       @RequestParam(required = false) Boolean active,
+                                       @RequestParam(defaultValue = "50") int limit) {
+        return tripService.search(riderId, driverId, active, limit);
+    }
+
     @GetMapping("/{id}")
     public Trip get(@PathVariable String id) {
         return tripService.get(id);

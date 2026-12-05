@@ -51,6 +51,16 @@ public class DriverController {
                 : ResponseEntity.notFound().build();
     }
 
+    @GetMapping
+    public List<com.rideshare.location.domain.DriverView> all() {
+        return locationService.findAll();
+    }
+
+    @GetMapping("/{driverId}")
+    public ResponseEntity<com.rideshare.location.domain.DriverView> one(@PathVariable String driverId) {
+        return ResponseEntity.of(locationService.find(driverId));
+    }
+
     @GetMapping("/nearby")
     public List<NearbyDriver> nearby(@RequestParam double lat, @RequestParam double lon,
                                      @RequestParam(defaultValue = "3") double radiusKm,

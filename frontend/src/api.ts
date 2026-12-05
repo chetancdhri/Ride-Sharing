@@ -1,0 +1,114 @@
+// Typed client for the four services. Paths are relative: the dev server / nginx routes each prefix.
+
+export type VehicleType = 'CAR' | 'BIKE';
+export type TripType = 'RIDE' | 'DELIVERY';
+export type TripStatus =
+  | 'REQUESTED' | 'DRIVER_ASSIGNED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED' | 'NO_DRIVER_FOUND';
+export type DriverStatus = 'AVAILABLE' | 'BUSY' | 'OFFLINE';
+
+export interface GeoPoint { lat: number; lon: number }
+
+export interface FareQuote {
+  totalFare: number; currency: string; surgeMultiplier: number;
+  distanceKm: number; durationMinutes: number; estimated: boolean;
+}
+
+export interface Trip {
+  id: string; riderId: string; type: TripType; vehicleType: VehicleType;
+  pickup: GeoPoint; dropoff: GeoPoint; status: TripStatus; fare: FareQuote;
+  driverId: string | null; pickupEtaMinutes: number | null; failureReason: string | null;
+  createdAt: string; updatedAt: string; version: number;
+}
+
+export interface Quote {
+  quoteId: string; vehicleType: VehicleType; zone: string; surgeMultiplier: number;
+  distanceKm: number; durationMinutes: number; baseFare: number; totalFare: number;
+  currency: string; expiresAt: string;
+}
+
+export interface DriverView {
+  driverId: string; vehicleType: VehicleType; status: DriverStatus; latitude: number; longitude: number;
+  rating: number; lastSeen: string; currentTrip: string | null; stale: boolean;
+}
+
+export interface NearbyDriver {
+  driverId: string; latitude: number; longitude: number; distanceKm: number; rating: number;
+  vehicleType: VehicleType;
+}
+
+export interface ZoneStats {
+  zone: string; vehicleType: VehicleType; geohash: string; demand: number; supply: number;
+  surgeMultiplier: number; computedAt: string;
+}
+
+export type ServiceName = 'trip' | 'location' | 'pricing' | 'matching';
+
+export interface BreakerState {
+  state: 'CLOSED' | 'OPEN' | 'HALF_OPEN' | 'DISABLED' | 'FORCED_OPEN' | 'METRICS_ONLY';
+  failureRate: string; slowCallRate: string; bufferedCalls: number; failedCalls: number;
+  notPermittedCalls: number;
+}
+
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
+async function http<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    ...init,
+    headers: init?.body ? { 'Content-Type': 'application/json', ...init?.headers } : init?.headers,
+  });
+  const text = await res.text();
+  const body = text ? JSON.parse(text) : undefined;
+  if (!res.ok) {
+    throw new ApiError(body?.detail ?? body?.title ?? `${res.status} ${res.statusText}`, res.status);
+  }
+  return body as T;
+}
+
+const qs = (params: Record<string, string | number | boolean | undefined | null>) =>
+  new URLSearchParams(
+    Object.entries(params).filter(([, v]) => v !== undefined && v !== null).map(([k, v]) => [k, String(v)]),
+  ).toString();
+
+export const api = {
+  quote: (type: VehicleType, p: GeoPoint, d: GeoPoint) =>
+    http<Quote>(`/api/v1/pricing/quote?${qs({
+      pickupLat: p.lat, pickupLon: p.lon, dropoffLat: d.lat, dropoffLon: d.lon, vehicleType: type,
+    })}`),
+  surgeZones: () => http<ZoneStats[]>('/api/v1/pricing/zones'),
+
+  requestTrip: (body: { riderId: string; type: TripType; vehicleType: VehicleType; pickup: GeoPoint; dropoff: GeoPoint }) =>
+    http<Trip>('/api/v1/trips', { method: 'POST', body: JSON.stringify(body) }),
+  trip: (id: string) => http<Trip>(`/api/v1/trips/${id}`),
+  trips: (f: { riderId?: string; driverId?: string; active?: boolean; limit?: number } = {}) =>
+    http<Trip[]>(`/api/v1/trips?${qs(f)}`),
+  tripAction: (id: string, action: 'start' | 'complete' | 'cancel') =>
+    http<Trip>(`/api/v1/trips/${id}/${action}`, { method: 'POST' }),
+
+  drivers: () => http<DriverView[]>('/api/v1/drivers'),
+  driver: (id: string) => http<DriverView>(`/api/v1/drivers/${encodeURIComponent(id)}`),
+  nearby: (p: GeoPoint, radiusKm: number, type: VehicleType, limit = 30) =>
+    http<NearbyDriver[]>(`/api/v1/drivers/nearby?${qs({ lat: p.lat, lon: p.lon, radiusKm, vehicleType: type, limit })}`),
+  ping: (id: string, p: GeoPoint, type: VehicleType, rating?: number) =>
+    http<{ status: DriverStatus }>(`/api/v1/drivers/${encodeURIComponent(id)}/location`, {
+      method: 'PUT', body: JSON.stringify({ latitude: p.lat, longitude: p.lon, vehicleType: type, rating }),
+    }),
+  setStatus: (id: string, status: DriverStatus) =>
+    http<void>(`/api/v1/drivers/${encodeURIComponent(id)}/status`, { method: 'PUT', body: JSON.stringify({ status }) }),
+
+  /** Actuator health returns 503 with a body when DOWN, so read the body either way. */
+  health: async (svc: ServiceName): Promise<string> => {
+    try {
+      const res = await fetch(`/svc/${svc}/actuator/health`);
+      const body = await res.json().catch(() => ({}));
+      return body.status ?? (res.ok ? 'UP' : 'DOWN');
+    } catch {
+      return 'DOWN';
+    }
+  },
+  breakers: (svc: ServiceName) =>
+    http<{ circuitBreakers: Record<string, BreakerState> }>(`/svc/${svc}/actuator/circuitbreakers`),
+};

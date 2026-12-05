@@ -54,4 +54,13 @@ class TripServiceTest {
         assertThat(repo.findById("t1").orElseThrow().version()).isEqualTo(version);
         verify(kafka, never()).send(any(), any(), any());
     }
+
+    @Test
+    void searchFiltersByDriverAndActiveState() {
+        repo.save(TripTest.requested());
+        service.onDriverMatched("t1", "d1", 3);
+        assertThat(service.search(null, "d1", true, 10)).extracting(Trip::id).containsExactly("t1");
+        assertThat(service.search(null, "d1", false, 10)).isEmpty();
+        assertThat(service.search("someone-else", null, null, 10)).isEmpty();
+    }
 }

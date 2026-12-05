@@ -38,6 +38,7 @@ import java.util.Set;
 public class DriverGeoRepository {
 
     static final String HEARTBEAT_KEY = "drivers:heartbeat";
+    static final String ALL_DRIVERS_KEY = "drivers:all";
     private static final long TOMBSTONE_TTL_SECONDS = 6 * 3600;
 
     /**
@@ -109,6 +110,7 @@ public class DriverGeoRepository {
         redis.opsForHash().putIfAbsent(key, "rating", "5.0");
         redis.opsForHash().putAll(key, fields);
         redis.opsForZSet().add(HEARTBEAT_KEY, driverId, now);
+        redis.opsForSet().add(ALL_DRIVERS_KEY, driverId);
 
         DriverStatus status = currentStatus(driverId).orElse(DriverStatus.AVAILABLE);
         if (status == DriverStatus.AVAILABLE) {
@@ -152,6 +154,31 @@ public class DriverGeoRepository {
             redis.opsForZSet().remove(geoKey(type), driverId);
         }
         return Optional.of(new DriverSnapshot(type, lat, lon));
+    }
+
+    /** Full driver record, for dashboards and the rider's "where is my driver" view. */
+    public Optional<DriverView> find(String driverId) {
+        java.util.Map<Object, Object> h = redis.opsForHash().entries(driverKey(driverId));
+        if (h.isEmpty() || h.get("lat") == null) {
+            return Optional.empty();
+        }
+        long lastSeen = Long.parseLong(h.getOrDefault("lastSeen", "0").toString());
+        boolean stale = lastSeen < clock.millis() - props.heartbeatTtl().toMillis();
+        return Optional.of(new DriverView(driverId,
+                VehicleType.valueOf(h.get("vehicleType").toString()),
+                DriverStatus.valueOf(h.getOrDefault("status", "AVAILABLE").toString()),
+                Double.parseDouble(h.get("lat").toString()), Double.parseDouble(h.get("lon").toString()),
+                Double.parseDouble(h.getOrDefault("rating", "5.0").toString()),
+                java.time.Instant.ofEpochMilli(lastSeen), (String) h.get("currentTrip"), stale));
+    }
+
+    /** Every known driver. Fine at demo scale; a real fleet would page through this or use a read model. */
+    public List<DriverView> findAll() {
+        Set<String> ids = redis.opsForSet().members(ALL_DRIVERS_KEY);
+        if (ids == null) {
+            return List.of();
+        }
+        return ids.stream().sorted().map(this::find).flatMap(Optional::stream).toList();
     }
 
     public enum TransitionResult { APPLIED, STALE, UNKNOWN_DRIVER }

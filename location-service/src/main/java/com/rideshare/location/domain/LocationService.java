@@ -64,6 +64,14 @@ public class LocationService {
         return result;
     }
 
+    public java.util.Optional<DriverView> find(String driverId) {
+        return repository.find(driverId);
+    }
+
+    public List<DriverView> findAll() {
+        return repository.findAll();
+    }
+
     public List<NearbyDriver> findNearby(double lat, double lon, double radiusKm, VehicleType type, int limit) {
         GeoUtils.validate(lat, lon);
         requireIndexedType(type);

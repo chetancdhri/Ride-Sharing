@@ -1,11 +1,13 @@
-# Ride-Sharing / Food-Delivery Backend
+# Ride-Sharing / Food-Delivery Platform
 
-Four Spring Boot 3 / Java 21 microservices that dispatch rides and food-delivery orders.
-They use Redis GEO for driver geo-indexing, gRPC and REST for synchronous calls, Kafka for events,
-and Resilience4j to keep working when a dependency fails.
+A full-stack ride-hailing and food-delivery platform.
+- **Backend:** four Spring Boot 3 / Java 21 microservices. They use Redis GEO for driver geo-indexing,
+  gRPC and REST for synchronous calls, Kafka for events, and Resilience4j to keep working when a dependency fails.
+- **Frontend:** a React + TypeScript web app with three views (rider, driver, operations) and a built-in fleet simulator.
 
 ```
-                    rider / customer app                         driver app
+        web app (React): rider view · driver view · ops dashboard · fleet simulator
+              nginx / Vite route /api/v1/trips, /drivers, /pricing and /svc/<name>/actuator
                            │ REST                                     │ REST (location pings, status)
                            ▼                                          ▼
  ┌───────────────────────────────┐   REST + CB/Retry   ┌──────────────────────────┐
@@ -36,6 +38,23 @@ and Resilience4j to keep working when a dependency fails.
 Rides and deliveries use the same pipeline. A `DELIVERY` trip's pickup is the restaurant, its
 dropoff is the customer, and it defaults to a `BIKE` courier. Vehicle types have separate geo
 indexes and separate surge zones, because cars can't absorb courier demand.
+
+## Web app (`frontend/`)
+
+| View | What you can do |
+|---|---|
+| **Ride & order** (`/`) | Pick pickup and destination on the map (or from presets) and get a live quote with a surge badge. Request a ride (car) or place a food order (bike courier). Watch the timeline and the driver's live position until arrival. Cancel, and see recent trips. A fallback fare is flagged as *estimated*. |
+| **Drive** (`/driver`) | Choose any driver or put a new one online, go online or offline, and click the map to move. See the current job and start, complete or cancel it. Shows earnings. |
+| **Operations** (`/ops`) | KPI tiles; health of all 4 services and live **circuit-breaker** state (closed, half-open or open, with failure rate and short-circuited calls). A map of every driver by status and a **surge heatmap** by geohash zone, with tables of zones, trips and drivers. Fleet-simulator controls and a **demand-spike** button. |
+
+**Fleet simulator.** The browser stands in for the driver apps. Every 2s it pings each simulated driver's
+location through the public API, and idle drivers cruise around. On autopilot, assigned drivers drive to the
+pickup, start the trip, drive to the drop-off and complete it, with time compressed so a trip takes about 30s.
+That makes the whole platform observable without any phones. It is on by default, and you can toggle it in the top bar.
+
+Map: Leaflet with CARTO/OpenStreetMap tiles; a plain grid shows if tiles can't load.
+Colour rules: driver and breaker states use reserved status colours, always paired with a glyph and label;
+surge uses a single-hue sequential ramp with a legend.
 
 ## Request flow
 
@@ -104,17 +123,18 @@ it can never return a busy or stale driver.
 **Docker** (recommended):
 ```bash
 docker compose up --build
-./scripts/demo.sh          # needs curl + jq
+open http://localhost:3000      # web app
+./scripts/demo.sh               # optional API walkthrough, needs curl + jq
 ```
 
 **Locally** (Redis on 6379 and Kafka on 9092 already running):
 ```bash
 mvn install
 for s in location pricing matching trip; do java -jar $s-service/target/$s-service-1.0.0-SNAPSHOT.jar & done
-./scripts/demo.sh
+cd frontend && npm install && npm run dev      # http://localhost:5173
 ```
 
-`mvn test` runs 35 tests. `DriverGeoRepositoryRedisTest` needs a Redis at `REDIS_HOST:REDIS_PORT`
+`mvn test` runs 37 tests. `DriverGeoRepositoryRedisTest` needs a Redis at `REDIS_HOST:REDIS_PORT`
 (it uses database 15) and is skipped if none is reachable.
 
 ### API sketch
@@ -123,6 +143,7 @@ for s in location pricing matching trip; do java -jar $s-service/target/$s-servi
 # Driver app
 PUT  :8081/api/v1/drivers/{id}/location   {"latitude":12.976,"longitude":77.607,"vehicleType":"CAR","rating":4.8}
 PUT  :8081/api/v1/drivers/{id}/status     {"status":"OFFLINE"}
+GET  :8081/api/v1/drivers                 GET :8081/api/v1/drivers/{id}
 GET  :8081/api/v1/drivers/nearby?lat=..&lon=..&radiusKm=3&vehicleType=CAR
 grpcurl -plaintext -d '{"latitude":12.975,"longitude":77.606,"radius_km":3,"limit":5,"vehicle_type":"CAR"}' \
         localhost:9090 rideshare.location.v1.LocationService/FindNearbyDrivers
@@ -130,10 +151,11 @@ grpcurl -plaintext -d '{"latitude":12.975,"longitude":77.606,"radius_km":3,"limi
 # Pricing
 GET  :8082/api/v1/pricing/quote?pickupLat=..&pickupLon=..&dropoffLat=..&dropoffLon=..&vehicleType=CAR
 GET  :8082/api/v1/pricing/surge?lat=..&lon=..&vehicleType=CAR
+GET  :8082/api/v1/pricing/zones           # active zones: demand, supply, multiplier
 
 # Rider / customer
 POST :8080/api/v1/trips  {"riderId":"r1","type":"RIDE|DELIVERY","pickup":{"lat":..,"lon":..},"dropoff":{"lat":..,"lon":..}}
-GET  :8080/api/v1/trips/{id}
+GET  :8080/api/v1/trips/{id}             GET :8080/api/v1/trips?riderId=..&driverId=..&active=true
 POST :8080/api/v1/trips/{id}/start | complete | cancel
 
 # Ops
@@ -144,7 +166,8 @@ GET  :8080/actuator/circuitbreakers     GET :8083/actuator/circuitbreakerevents
 
 - **Persistence + transactional outbox** for trips (Postgres + Debezium) instead of the in-memory store and the publish-after-save step.
 - **Driver offer/accept loop** with a timeout and fallback to the next candidate, instead of auto-assignment. Batch matching over many requests at once (Hungarian / min-cost flow).
-- **Push updates** (WebSocket/SSE) instead of polling `GET /trips/{id}`.
+- **Push updates** (WebSocket/SSE) instead of the web app polling every 1–2 s.
+- An **API gateway / BFF** with auth in front of the services; the web app currently reaches them through a path-routing proxy.
 - **Redis Cluster**: hash-tag keys so the multi-key Lua scripts stay in one slot; shard geo indexes by city.
 - **Surge engine sharding** or leader election, since every replica recomputes every zone now (safe, but redundant).
 - Real routing ETA (OSRM/Valhalla), OpenTelemetry tracing across REST/gRPC/Kafka, authN/Z, rate limiting, schema registry (Avro/Protobuf) for events.
