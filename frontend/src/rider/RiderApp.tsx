@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Marker, Polyline, Tooltip } from 'react-leaflet';
+import { Marker, Tooltip } from 'react-leaflet';
 import { api, type GeoPoint, type NearbyDriver, type PaymentMethod, type Quote, type Trip, type VehicleType } from '../shared/api';
 import { FitTo, MapBase, MapClick } from '../shared/MapBase';
 import { driverIcon, stopIcon } from '../shared/icons';
 import { STATUS } from '../shared/colors';
 import { CITY, PLACES, etaMinutes, fmtDate, fmtKm, fmtMoney, fmtTime, haversineKm, placeName } from '../shared/geo';
 import { useLocalStorage, usePoll } from '../shared/hooks';
+import { MovingMarker, RouteLine, currentPosition, useRoute } from '../shared/route';
 import { NumberPlate, VEHICLES, VehicleArt, vehicle } from '../shared/vehicles';
 
 type Field = 'pickup' | 'drop';
@@ -68,6 +69,15 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
   const [quotes, setQuotes] = useState<Partial<Record<VehicleType, Quote>>>({});
   const [booking, setBooking] = useState(false);
   const [error, setError] = useState<string>();
+  const [locating, setLocating] = useState(false);
+
+  const useMyLocation = async () => {
+    setLocating(true);
+    setError(undefined);
+    try { setPickup(await currentPosition()); setEditing('drop'); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setLocating(false); }
+  };
 
   // Fares for every category at once, refreshed so peak pricing stays current.
   useEffect(() => {
@@ -125,6 +135,12 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
   const frameKey = useMemo(() => `${tripId}-${shownPickup.lat}-${shownDrop?.lat}`, [tripId, shownPickup, shownDrop]);
   const selectedQuote = quotes[selected];
 
+  // Road routes: the planned ride, and while a driver is on the way, the live leg still ahead of them.
+  const driverLeg = active && trip.status !== 'REQUESTED' && driverPos;
+  const legTarget = trip?.status === 'IN_PROGRESS' ? trip.dropoff : trip?.pickup;
+  const ride = useRoute(shownPickup, shownDrop);
+  const leg = useRoute(driverLeg ? driverPos : null, driverLeg ? legTarget : null);
+
   return (
     <div className="r-app">
       <header className="r-top">
@@ -148,6 +164,9 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
                 <Stop kind="drop" label="Drop" value={drop} active={editing === 'drop'}
                       onFocus={() => setEditing('drop')} onPick={setDrop} />
               </div>
+              <button className="r-locate" onClick={useMyLocation} disabled={locating}>
+                ◎ {locating ? 'Finding you…' : 'Use my current location'}
+              </button>
               <p className="r-hint">Tap the map to set your {editing === 'pickup' ? 'pickup point' : 'drop location'}.</p>
 
               {drop && (
@@ -185,7 +204,7 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
                   <button className="r-book" disabled={booking || !selectedQuote} onClick={book}>
                     {booking ? 'Booking…' : `Book ${vehicle(selected).name}${selectedQuote ? ` · ${fmtMoney(selectedQuote.totalFare)}` : ''}`}
                   </button>
-                  {selectedQuote && <p className="r-note">Includes taxes. {selectedQuote.distanceKm.toFixed(1)} km · about {selectedQuote.durationMinutes} min ride.</p>}
+                  {selectedQuote && <p className="r-note">Includes taxes. {selectedQuote.distanceKm.toFixed(1)} km{selectedQuote.routeSource === 'road' ? ' by road' : ''} · about {selectedQuote.durationMinutes} min ride.</p>}
                 </>
               )}
               {error && <p className="error">{error}</p>}
@@ -193,7 +212,7 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
           ) : (
             <section className="r-card">
               {!trip ? <p className="muted">Loading your ride…</p> : (
-                <RideStatus trip={trip} driver={driver ?? null} driverPos={driverPos}
+                <RideStatus trip={trip} driver={driver ?? null} driverPos={driverPos} roadKm={leg.aheadKm}
                             onCancel={cancel} onDone={() => setTripId(null)} />
               )}
               {error && <p className="error">{error}</p>}
@@ -227,14 +246,17 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
             <MapClick onClick={onMap} />
             <FitTo frameKey={frameKey} points={[shownPickup, shownDrop].filter(Boolean) as GeoPoint[]} />
             {!tripId && nearby?.[selected]?.map((d) => (
-              <Marker key={d.driverId} position={[d.latitude, d.longitude]} icon={driverIcon(selected, STATUS.good)}>
+              <MovingMarker key={`${selected}-${d.driverId}`} position={[d.latitude, d.longitude]} duration={2800}
+                            icon={driverIcon(selected, STATUS.good)}>
                 <Tooltip>{vehicle(selected).name} · {fmtKm(d.distanceKm)} away</Tooltip>
-              </Marker>
+              </MovingMarker>
             ))}
-            {shownDrop && (
-              <Polyline positions={[[shownPickup.lat, shownPickup.lon], [shownDrop.lat, shownDrop.lon]]}
-                        pathOptions={{ color: '#191919', weight: 4, opacity: 0.75, dashArray: '2 8', lineCap: 'round' }} />
+            {shownDrop && trip?.status !== 'IN_PROGRESS' && (
+              <RouteLine points={ride.route?.points} estimated={ride.route?.source !== 'road'}
+                         color={driverLeg ? '#8a8a8a' : '#191919'} weight={driverLeg ? 4 : 5} />
             )}
+            {driverLeg && <RouteLine points={leg.ahead} estimated={leg.route?.source !== 'road'}
+                                     color={trip.status === 'IN_PROGRESS' ? '#191919' : '#1e9e5a'} />}
             <Marker position={[shownPickup.lat, shownPickup.lon]} icon={stopIcon('pickup')}>
               <Tooltip direction="top" permanent className="stop-label">{shortName(shownPickup)}</Tooltip>
             </Marker>
@@ -242,10 +264,10 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
               <Tooltip direction="top" permanent className="stop-label">{shortName(shownDrop)}</Tooltip>
             </Marker>}
             {active && trip.status !== 'REQUESTED' && driver && driverPos && (
-              <Marker position={[driverPos.lat, driverPos.lon]} zIndexOffset={1000}
-                      icon={driverIcon(driver.vehicleType, '#191919', true)}>
+              <MovingMarker key={driver.driverId} position={[driverPos.lat, driverPos.lon]} duration={1400} zIndexOffset={1000}
+                            icon={driverIcon(driver.vehicleType, '#191919', true)}>
                 <Tooltip>{driver.name ?? driver.driverId} · {driver.vehicleNumber}</Tooltip>
-              </Marker>
+              </MovingMarker>
             )}
           </MapBase>
         </div>
@@ -254,13 +276,15 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
   );
 }
 
-function RideStatus({ trip, driver, driverPos, onCancel, onDone }: {
+function RideStatus({ trip, driver, driverPos, roadKm, onCancel, onDone }: {
   trip: Trip; driver: import('../shared/api').DriverView | null; driverPos: GeoPoint | null;
-  onCancel: () => void; onDone: () => void;
+  /** Road distance still ahead of the driver to the current target (pickup, or drop on the ride). */
+  roadKm?: number; onCancel: () => void; onDone: () => void;
 }) {
   const v = vehicle(trip.vehicleType);
-  const toPickup = driverPos ? haversineKm(driverPos, trip.pickup) : null;
-  const toDrop = driverPos ? haversineKm(driverPos, trip.dropoff) : null;
+  const straight = (to: GeoPoint) => (driverPos ? haversineKm(driverPos, to) : null);
+  const toPickup = trip.status === 'DRIVER_ASSIGNED' && roadKm !== undefined ? roadKm : straight(trip.pickup);
+  const toDrop = trip.status === 'IN_PROGRESS' && roadKm !== undefined ? roadKm : straight(trip.dropoff);
   const pay = trip.paymentMethod === 'UPI' ? 'UPI' : 'cash';
 
   if (trip.status === 'REQUESTED') {
@@ -315,7 +339,7 @@ function RideStatus({ trip, driver, driverPos, onCancel, onDone }: {
     );
   }
 
-  const arrived = trip.status === 'DRIVER_ASSIGNED' && toPickup !== null && toPickup < 0.03;
+  const arrived = trip.status === 'DRIVER_ASSIGNED' && (straight(trip.pickup) ?? 1) < 0.03;
   return (
     <div className="r-status">
       <h2 className="r-big">

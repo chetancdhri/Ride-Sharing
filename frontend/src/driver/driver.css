@@ -81,3 +81,7 @@ body { background: #000; color: var(--d-text); }
 .d-request-actions { display: grid; grid-template-columns: 1fr 2fr; gap: 10px; }
 .d-request-actions button { margin-top: 12px; }
 .d-accept { background: var(--d-green); color: #052e14; }
+.d-gps { position: absolute; right: 10px; top: 10px; z-index: 500; border: 0; border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 12px; font-weight: 800; background: rgba(15,15,15,.85); color: #bbb; cursor: pointer; }
+.d-gps.on { background: var(--d-yellow); color: #111; }
+.d-gps.on.bad { background: #e0533d; color: #fff; }
+.d-map-hint { max-width: calc(100% - 140px); white-space: normal; text-align: center; border-radius: 12px; }

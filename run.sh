@@ -26,6 +26,7 @@ KAFKA_DIR=""
 
 say()  { printf '\033[1;33m▸ %s\033[0m\n' "$*"; }
 ok()   { printf '\033[1;32m✓ %s\033[0m\n' "$*"; }
+warn() { printf '\033[1;35m! %s\033[0m\n' "$*"; }
 die()  { printf '\033[1;31m✗ %s\033[0m\n' "$*" >&2; exit 1; }
 
 port_open() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
@@ -296,6 +297,14 @@ smoke_test() {
   out="$(curl -s -w ' HTTP%{http_code}' "http://127.0.0.1:8080/api/v1/trips?limit=1")"
   case "$out" in *HTTP200) ;; *) die "Trip service failed: $out" ;; esac
   ok "Backend check passed (fares in ₹, drivers, trips)"
+  # Road routes come from an OSRM server on the internet (ROUTING_URL); without it maps fall back to straight lines.
+  # A fresh end point each time, so the answer is not served from the route cache.
+  out="$(curl -s --max-time 8 "http://127.0.0.1:8082/api/v1/routes?fromLat=12.9755&fromLon=77.6068&toLat=12.93$(date +%S)&toLon=77.6245")"
+  case "$out" in
+    *'"source":"road"'*) ok "Road routing works (maps follow real streets)" ;;
+    *) warn "Road routing server not reachable (${ROUTING_URL:-https://router.project-osrm.org}): maps show straight
+   estimated routes and fares use estimated distance. Check your internet connection, or set ROUTING_URL." ;;
+  esac
 }
 
 doctor() {
@@ -370,7 +379,8 @@ case "${1:-start}" in
   status) status; exit 0 ;;
   doctor) doctor; exit 0 ;;
   start)  ;;
-  *) die "Usage: ./run.sh [start|stop|status|doctor]" ;;
+  phone)  PHONE=1 ;;   # also serve on your Wi-Fi over HTTPS, so a phone can use its real GPS
+  *) die "Usage: ./run.sh [start|phone|stop|status|doctor]" ;;
 esac
 
 if [ -n "$(other_run)" ]; then
@@ -413,5 +423,20 @@ cat <<EOF
   Logs: $LOGS   ·   Press Ctrl-C to stop everything.
 
 EOF
+if [ "${PHONE:-}" = 1 ]; then
+  ip="$( (ipconfig getifaddr en0 || ipconfig getifaddr en1 || hostname -I | awk '{print $1}') 2>/dev/null | head -1)"
+  cat <<EOF
+  Phone mode (live GPS). On a phone on the same Wi-Fi, open:
+    Driver app     https://${ip:-<this-computer's-IP>}:5173/driver/
+    Traveller app  https://${ip:-<this-computer's-IP>}:5173/
+  The certificate is self-signed: tap "Advanced" -> "Proceed" (Chrome) or "Show Details" -> "visit this website"
+  (Safari), then allow location access. On this computer use https://localhost:5173 (also self-signed).
+
+EOF
+  export PHONE=1
+  cd "$ROOT/frontend"
+  if [ "${NO_SIM:-}" = 1 ]; then npx vite; else npm run dev:phone; fi
+  exit $?
+fi
 cd "$ROOT/frontend"
 if [ "${NO_SIM:-}" = 1 ]; then npm run dev:web; else npm run dev; fi

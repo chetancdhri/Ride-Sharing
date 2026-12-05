@@ -48,7 +48,7 @@ in its terminal; the app opens in a new browser tab.
 | Service | Owns | Talks to |
 |---|---|---|
 | **location-service** | Driver geo-index (`GEOADD`/`GEOSEARCH`), heartbeats, availability | Serves gRPC `FindNearbyDrivers`. Publishes `driver.location`. Consumes `ride.matched`, `trip.ended` |
-| **pricing-service** | Fare tariffs, per-zone demand/supply windows, surge multipliers | Serves REST quotes. Consumes `ride.requested`, `driver.location` |
+| **pricing-service** | Fare tariffs, per-zone demand/supply windows, surge multipliers, road routes | Serves REST quotes and routes (OSRM behind a circuit breaker, cached in Redis). Consumes `ride.requested`, `driver.location` |
 | **matching-service** | Driver ranking, reservation locks, offering a ride to one driver at a time | gRPC to location. Consumes `ride.requested`, `ride.offer-declined`, `trip.ended`. Publishes `ride.offered` / `ride.match-failed` |
 | **trip-service** | Trip lifecycle, OTP, ratings; trips stored in Redis | REST to pricing. Publishes `ride.requested`, `trip.ended`, `trip.rated`. Consumes match results |
 | **common** | `location.proto`, event records, topic names, geohash, shared Kafka error handling | — |
@@ -76,16 +76,28 @@ Three separate apps built from one Vite multi-page project, sharing only the API
 
 | Portal | URL | What it does |
 |---|---|---|
-| **Safar, traveller app** | `/` | "Where to?" pickup and drop from popular Bengaluru places, or tap the map. Every ride option (Bike, Auto, Mini, Prime Sedan) with its ₹ fare, how many minutes away the nearest driver is, and a *Peak* tag. Pay by UPI or Cash. While searching it animates; once assigned it shows the **OTP**, the driver's name, ★ rating and **number plate**, and the vehicle moving on the map. At the end it shows what to pay and asks for a **1–5 star rating**. Sign-in with name and +91 mobile number; ride history follows the number. |
-| **Safar Partner, driver app** | `/driver/` | Mobile-first, dark. Sign up with name, +91 mobile number, vehicle type and registration (e.g. `KA 05 AB 4321`). Go **on duty / off duty**; the app sends GPS every 8 s (tap the map to move, as a demo). A **ride request** pops up with fare, payment, distance to pickup and a 20-second countdown: *Accept* or *Decline*. *Reached pickup* → enter the rider's **OTP** → *Start ride* → *Reached drop* → *End ride* → **"Collect cash ₹123"** or **"Paid via UPI"**. If the rider never turns up, *Rider didn't come* cancels the ride and frees the driver. Today's earnings, rides and the rating riders gave. |
+| **Safar, traveller app** | `/` | "Where to?" pickup and drop from popular Bengaluru places, or tap the map. Every ride option (Bike, Auto, Mini, Prime Sedan) with its ₹ fare, how many minutes away the nearest driver is, and a *Peak* tag. Pay by UPI or Cash. While searching it animates; once assigned it shows the **OTP**, the driver's name, ★ rating and **number plate**, and the vehicle gliding along the road towards you, with the route still ahead of it and the road distance left. *Use my current location* sets the pickup from the phone's or laptop's GPS. At the end it shows what to pay and asks for a **1–5 star rating**. Sign-in with name and +91 mobile number; ride history follows the number. |
+| **Safar Partner, driver app** | `/driver/` | Mobile-first, dark. Sign up with name, +91 mobile number, vehicle type and registration (e.g. `KA 05 AB 4321`). Go **on duty / off duty**. **GPS ON** uses the phone's live location (sent every 15 m moved or 4 s); with GPS off, tap the map to move, or press *Navigate (demo drive)* and the vehicle drives itself along the road route. The yellow line is the road route to the pickup, then to the drop. A **ride request** pops up with fare, payment, distance to pickup and a 20-second countdown: *Accept* or *Decline*. *Reached pickup* → enter the rider's **OTP** → *Start ride* → *Reached drop* → *End ride* → **"Collect cash ₹123"** or **"Paid via UPI"**. If the rider never turns up, *Rider didn't come* cancels the ride and frees the driver. Today's earnings, rides and the rating riders gave. |
 | **Safar Admin** | `/admin/` | Drivers online per vehicle type, rides in progress, completed rides and gross fares in ₹, peak pricing. Health of all 4 services and live **circuit-breaker** state. A live map of Bengaluru per vehicle type with a **peak-pricing heatmap** by geohash zone, a **demand spike** load test, and tables of zones, rides (with ratings and cancel reasons) and drivers. |
 
 **Fleet simulator** (`frontend/sim/fleet.mjs`). A small Node script that stands in for 21 driver phones (8 autos,
-5 bikes, 5 Minis, 3 sedans) with Indian names and KA plates. Every 2 s it sends each driver's GPS ping through
-the public API, and idle drivers cruise around central Bengaluru. Drivers given a ride drive to the pickup, get the
-OTP from the rider, start the ride, drive to the drop and end it, with time compressed so a ride takes about a
-minute. `npm run dev` starts it with the web server; `docker compose` runs it as the `simulator` service. On
+5 bikes, 5 Minis, 3 sedans) with Indian names and KA plates. Every second it sends each driver's GPS ping through
+the public API. Everyone drives **along real roads**: idle drivers cruise between nearby points of central
+Bengaluru, and drivers given a ride drive to the pickup, get the OTP from the rider, start the ride, drive to the
+drop and end it, each leg following the road route from `/api/v1/routes`. Time is compressed (`SPEED_KMH`, 300 by
+default) so a ride takes a minute or two. `npm run dev` starts it with the web server; `docker compose` runs it as the `simulator` service. On
 Ctrl-C it takes its drivers off duty. Set `FLEET="AUTO=8,BIKE=5,CAB=5,SEDAN=3"` to change the fleet.
+
+**Roads and GPS.** Routes come from an [OSRM](https://project-osrm.org) routing engine through pricing-service
+(`GET /api/v1/routes`): fares use the road distance and driving time (OSRM time × 1.6 for city traffic), the maps draw
+the road, and a moving vehicle's line shrinks as it drives and is re-routed if it leaves the road drawn. Routes are
+cached in Redis for 12 h. By default the free public OSRM demo server is used, which needs internet and is meant for
+light use: for real traffic run your own (`docker run osrm/osrm-backend` with an India extract) and set
+`ROUTING_URL=http://your-osrm:5000`. If routing can't be reached, routes are estimated (straight line × 1.3) and drawn
+dashed, the circuit breaker (`routing`, shown in Admin) stops waiting on it, and everything keeps working.
+Browsers give a page GPS only on `localhost` or `https://`: on this computer use localhost; for a phone run
+`./run.sh phone` and open the `https://<your-computer's-IP>:5173/driver/` address it prints (accept the self-signed
+certificate, then allow location).
 
 Map: Leaflet with CARTO/OpenStreetMap tiles; a plain grid shows if tiles can't load. To use your own CARTO key
 (Voyager style), put `VITE_CARTO_API_KEY=...` in `frontend/.env.local` (git-ignored; see `.env.example`), or
@@ -177,6 +189,7 @@ it can never return a busy or stale driver.
 ### Option A: one command (recommended)
 ```bash
 ./run.sh            # start everything; Ctrl-C stops it
+./run.sh phone      # same, and serve on your Wi-Fi over https so phones can use real GPS
 ./run.sh status     # what is running
 ./run.sh stop       # stop anything left running
 ./run.sh doctor     # diagnostic report: ports, versions, errors
@@ -223,6 +236,8 @@ Use two browser windows, or one normal and one private, to be the traveller and 
 | "Safar is already running in another Terminal window" | Use that window, or `./run.sh stop`, then start again. |
 | A download fails | Check your internet connection and run `./run.sh` again; finished downloads are kept in `~/.safar`. |
 | "xcode-select --install" | Redis is compiled once on a Mac. Install Apple's command-line tools as asked, then run again. |
+| Routes are straight dashed lines; "Road routing server not reachable" | The OSRM server can't be reached (no internet, or a firewall). Fares and maps fall back to estimates. Fix the connection or set `ROUTING_URL` to your own OSRM. |
+| "Location needs a secure page" / GPS doesn't work on a phone | Phones only allow GPS on https: start with `./run.sh phone` and open the https address it prints, accept the certificate warning, then allow location. Phone and computer must be on the same Wi-Fi. |
 | App shows "… service is not running" | That service crashed: its log is in `.run/logs/`. Restart with `./run.sh`. |
 
 ### API sketch
@@ -241,6 +256,7 @@ grpcurl -plaintext -d '{"latitude":12.975,"longitude":77.606,"radius_km":3,"limi
 GET  :8082/api/v1/pricing/quote?pickupLat=..&pickupLon=..&dropoffLat=..&dropoffLon=..&vehicleType=AUTO
 GET  :8082/api/v1/pricing/surge?lat=..&lon=..&vehicleType=AUTO
 GET  :8082/api/v1/pricing/zones           # active zones: demand, supply, multiplier
+GET  :8082/api/v1/routes?fromLat=..&fromLon=..&toLat=..&toLon=..   # road route: km, minutes, [[lat,lon]...], source road|estimate
 
 # Traveller app
 POST :8080/api/v1/trips  {"riderId":"r1","vehicleType":"AUTO","paymentMethod":"UPI",
@@ -269,4 +285,4 @@ GET  :8080/actuator/circuitbreakers     GET :8083/actuator/circuitbreakerevents
 - An **API gateway / BFF** with auth in front of the services; the web app currently reaches them through a path-routing proxy.
 - **Redis Cluster**: hash-tag keys so the multi-key Lua scripts stay in one slot; shard geo indexes by city.
 - **Surge engine sharding** or leader election, since every replica recomputes every zone now (safe, but redundant).
-- Real routing ETA (OSRM/Valhalla), OpenTelemetry tracing across REST/gRPC/Kafka, authN/Z, rate limiting, schema registry (Avro/Protobuf) for events.
+- A self-hosted OSRM/Valhalla with live traffic for ETAs, map matching of noisy GPS, OpenTelemetry tracing across REST/gRPC/Kafka, authN/Z, rate limiting, schema registry (Avro/Protobuf) for events.

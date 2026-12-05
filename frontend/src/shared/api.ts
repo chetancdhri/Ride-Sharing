@@ -32,7 +32,12 @@ export interface Trip {
 export interface Quote {
   quoteId: string; vehicleType: VehicleType; zone: string; surgeMultiplier: number;
   distanceKm: number; durationMinutes: number; baseFare: number; totalFare: number;
-  currency: string; expiresAt: string;
+  currency: string; expiresAt: string; routeSource?: 'road' | 'estimate';
+}
+
+/** A drivable route from the routing engine; "estimate" is a straight line when the engine is unreachable. */
+export interface RoadRoute {
+  distanceKm: number; durationMinutes: number; points: [number, number][]; source: 'road' | 'estimate';
 }
 
 export interface DriverView {
@@ -67,7 +72,7 @@ export class ApiError extends Error {
 
 const serviceOf = (path: string) =>
   path.includes('/trips') ? 'The trip service' : path.includes('/drivers') ? 'The location service'
-    : path.includes('/pricing') ? 'The pricing service' : 'A Safar service';
+    : path.includes('/pricing') || path.includes('/routes') ? 'The pricing service' : 'A Safar service';
 
 async function http<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
@@ -100,6 +105,8 @@ export const api = {
     http<Quote>(`/api/v1/pricing/quote?${qs({
       pickupLat: p.lat, pickupLon: p.lon, dropoffLat: d.lat, dropoffLon: d.lon, vehicleType: type,
     })}`),
+  route: (from: GeoPoint, to: GeoPoint) =>
+    http<RoadRoute>(`/api/v1/routes?${qs({ fromLat: from.lat, fromLon: from.lon, toLat: to.lat, toLon: to.lon })}`),
   surgeZones: () => http<ZoneStats[]>('/api/v1/pricing/zones'),
 
   requestTrip: (body: { riderId: string; vehicleType: VehicleType; pickup: GeoPoint; dropoff: GeoPoint; paymentMethod: PaymentMethod }) =>

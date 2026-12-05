@@ -1,19 +1,20 @@
 import { useState } from 'react';
-import { Marker, Polyline, Rectangle, Tooltip } from 'react-leaflet';
-import { api, type BreakerState, type ServiceName, type VehicleType } from '../shared/api';
+import { Polyline, Rectangle, Tooltip } from 'react-leaflet';
+import { api, type BreakerState, type GeoPoint, type ServiceName, type VehicleType } from '../shared/api';
 import { MapBase } from '../shared/MapBase';
 import { driverColor, driverIcon } from '../shared/icons';
 import { STATUS, SURGE_MAX, SURGE_RAMP, surgeColor } from '../shared/colors';
 import { DriverStatusPill, Legend, Segmented, TripStatusPill } from '../shared/ui';
 import { PLACES, fmtMoney, fmtTime, geohashBounds, offset, placeName } from '../shared/geo';
 import { usePoll } from '../shared/hooks';
+import { MovingMarker, useRoute } from '../shared/route';
 import { VEHICLES, vehicle } from '../shared/vehicles';
 
 const SERVICES: { name: ServiceName; label: string; breaker?: string; role: string }[] = [
   { name: 'trip', label: 'trip-service', breaker: 'pricing', role: 'Rides API · REST → pricing' },
   { name: 'matching', label: 'matching-service', breaker: 'location', role: 'Dispatch · gRPC → location' },
   { name: 'location', label: 'location-service', role: 'Redis GEO index · gRPC server' },
-  { name: 'pricing', label: 'pricing-service', role: 'Fares in ₹ · peak pricing engine' },
+  { name: 'pricing', label: 'pricing-service', breaker: 'routing', role: 'Fares in ₹ · peak pricing · road routes (OSRM)' },
 ];
 
 export default function AdminApp() {
@@ -115,13 +116,13 @@ export default function AdminApp() {
                   </Rectangle>
                 ))}
                 {active.filter((t) => t.vehicleType === type && t.status !== 'REQUESTED').map((t) => (
-                  <Polyline key={t.id} positions={[[t.pickup.lat, t.pickup.lon], [t.dropoff.lat, t.dropoff.lon]]}
-                            pathOptions={{ color: '#191919', weight: 2, opacity: 0.35, dashArray: '4 6' }} />
+                  <TripRoute key={t.id} from={t.pickup} to={t.dropoff} />
                 ))}
                 {liveOfType.map((d) => (
-                  <Marker key={d.driverId} position={[d.latitude, d.longitude]} icon={driverIcon(d.vehicleType, driverColor(d.status, d.stale))}>
+                  <MovingMarker key={d.driverId} position={[d.latitude, d.longitude]} duration={1900}
+                                icon={driverIcon(d.vehicleType, driverColor(d.status, d.stale))}>
                     <Tooltip>{d.name ?? d.driverId} · {d.vehicleNumber ?? ''} · {d.status === 'BUSY' ? 'on a ride' : 'free'} · ★ {d.rating.toFixed(1)}</Tooltip>
-                  </Marker>
+                  </MovingMarker>
                 ))}
               </MapBase>
               <div className="a-legend">
@@ -256,3 +257,11 @@ const REASON: Record<string, string> = {
   RIDER_CANCELLED: 'by rider',
   RIDER_NO_SHOW: 'rider no-show',
 };
+
+/** An active trip's road route, faint, so the live fleet stays readable. */
+function TripRoute({ from, to }: { from: GeoPoint; to: GeoPoint }) {
+  const { route } = useRoute(from, to);
+  if (!route) return null;
+  return <Polyline positions={route.points} interactive={false}
+                   pathOptions={{ color: '#191919', weight: 3, opacity: 0.35, dashArray: route.source === 'road' ? undefined : '4 6' }} />;
+}

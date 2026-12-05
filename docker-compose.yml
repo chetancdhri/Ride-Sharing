@@ -43,7 +43,9 @@ services:
   pricing-service:
     build: { context: ., args: { SERVICE: pricing-service } }
     ports: ["8082:8082"]
-    environment: *infra
+    environment:
+      <<: *infra
+      ROUTING_URL: ${ROUTING_URL:-https://router.project-osrm.org}
     depends_on: *deps
 
   matching-service:
@@ -80,4 +82,5 @@ services:
     environment:
       TRIP_URL: http://trip-service:8080
       LOCATION_URL: http://location-service:8081
-    depends_on: [trip-service, location-service]
+      PRICING_URL: http://pricing-service:8082
+    depends_on: [trip-service, location-service, pricing-service]

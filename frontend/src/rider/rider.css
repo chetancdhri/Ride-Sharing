@@ -113,3 +113,5 @@ body { background: var(--bg); color: var(--ink); }
 .r-stars button:disabled { cursor: default; }
 .r-signin-card .r-title { margin: 0; }
 .r-signin-card .muted { margin: 0 0 4px; }
+.r-locate { margin-top: 10px; border: 0; background: none; padding: 4px 0; font: inherit; font-size: 13px; font-weight: 700; color: #1e7a4a; cursor: pointer; }
+.r-locate:disabled { color: var(--ink-2); cursor: default; }

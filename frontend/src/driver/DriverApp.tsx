@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { Marker, Polyline, Tooltip } from 'react-leaflet';
+import { Marker, Tooltip } from 'react-leaflet';
 import { api, type GeoPoint, type Trip, type VehicleType } from '../shared/api';
 import { FitTo, MapBase, MapClick } from '../shared/MapBase';
 import { driverIcon, stopIcon } from '../shared/icons';
 import { PLACES, fmtKm, fmtMoney, haversineKm, placeName } from '../shared/geo';
 import { useLocalStorage, usePoll } from '../shared/hooks';
+import { MovingMarker, RouteLine, metres, pointAlong, useGps, useRoute } from '../shared/route';
 import { NumberPlate, VEHICLES, VehicleArt, vehicle } from '../shared/vehicles';
 
 interface Profile {
@@ -103,7 +104,25 @@ function Dashboard({ profile, onLogout }: { profile: Profile; onLogout: () => vo
   const todays = trips?.filter((t) => t.status === 'COMPLETED' && new Date(t.updatedAt).toDateString() === today) ?? [];
   const earnings = todays.reduce((s, t) => s + t.fare.totalFare, 0);
   const onDuty = me ? me.status !== 'OFFLINE' : false;
-  const pos: GeoPoint | null = me ? { lat: me.latitude, lon: me.longitude } : null;
+  const serverPos: GeoPoint | null = me ? { lat: me.latitude, lon: me.longitude } : null;
+
+  // Live GPS: the phone's location becomes the driver's position, sent to dispatch as the driver moves.
+  const [gpsOn, setGpsOn] = useLocalStorage<boolean>('safar.gps', () => false);
+  const gps = useGps(gpsOn);
+  const gpsPos: GeoPoint | null = gpsOn && gps.fix ? { lat: gps.fix.lat, lon: gps.fix.lon } : null;
+  const pos = gpsPos ?? serverPos;
+  const lastSent = useRef<{ at: number; p: [number, number] }>();
+  useEffect(() => {
+    if (!gpsPos) return;
+    const p: [number, number] = [gpsPos.lat, gpsPos.lon];
+    const last = lastSent.current;
+    // Every 15 m moved, or every 4 s when standing still: frequent enough for smooth maps, light on battery.
+    if (last && metres(last.p, p) < 15 && Date.now() - last.at < 4000) return;
+    lastSent.current = { at: Date.now(), p };
+    void api.ping(profile.id, gpsPos, profile.vehicleType,
+      { name: profile.name, vehicleNumber: profile.vehicleNumber, rating: profile.rating }).catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gpsPos?.lat, gpsPos?.lon]);
 
   // This page is the driver's phone: while on duty it sends a GPS heartbeat, or the driver drops out of dispatch.
   const posRef = useRef(pos);
@@ -134,6 +153,28 @@ function Dashboard({ profile, onLogout }: { profile: Profile; onLogout: () => vo
   const atPickup = current && pos ? haversineKm(pos, current.pickup) < 0.1 : false;
   const atDrop = current && pos ? haversineKm(pos, current.dropoff) < 0.1 : false;
   const target = current?.status === 'IN_PROGRESS' ? current.dropoff : current?.pickup;
+  const nav = useRoute(current ? pos : null, current ? target : null);
+
+  // Demo drive: without real GPS, the vehicle drives itself along the road route to the pickup or drop.
+  const [driving, setDriving] = useState(false);
+  const navRef = useRef(nav.ahead);
+  navRef.current = nav.ahead;
+  useEffect(() => { setDriving(false); }, [current?.id, current?.status, gpsOn]);
+  useEffect(() => {
+    if (!driving) return;
+    const path = navRef.current;
+    if (!path || path.length < 2) { setDriving(false); return; }
+    const speed = { BIKE: 14, AUTO: 11, CAB: 13, SEDAN: 13 }[profile.vehicleType]; // m/s, a little brisk for the demo
+    let travelled = 0;
+    const id = setInterval(() => {
+      travelled += speed;
+      const { point, done } = pointAlong(path, travelled);
+      void moveTo({ lat: point[0], lon: point[1] });
+      if (done) setDriving(false);
+    }, 1000);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [driving]);
 
   return (
     <div className="d-app">
@@ -153,19 +194,24 @@ function Dashboard({ profile, onLogout }: { profile: Profile; onLogout: () => vo
 
       <div className="d-map">
         <MapBase zoom={14} center={pos ?? undefined} className="pickable">
-          <MapClick onClick={(p) => { if (!current || current.status !== 'COMPLETED') void moveTo(p); }} />
+          <MapClick onClick={(p) => { if (!gpsOn) { setDriving(false); void moveTo(p); } }} />
           <FitTo frameKey={`${current?.id ?? 'idle'}-${current?.status ?? ''}-${pos ? 'p' : ''}`}
                  points={[pos, current?.pickup, current?.status === 'IN_PROGRESS' ? current.dropoff : null].filter(Boolean) as GeoPoint[]} />
-          {current && pos && target && (
-            <Polyline positions={[[pos.lat, pos.lon], [target.lat, target.lon]]}
-                      pathOptions={{ color: '#ffc61a', weight: 5, opacity: 0.95, dashArray: '2 9', lineCap: 'round' }} />
-          )}
+          {current && <RouteLine points={nav.ahead} color="#ffc61a" estimated={nav.route?.source !== 'road'} weight={6} />}
           {current && <Marker position={[current.pickup.lat, current.pickup.lon]} icon={stopIcon('pickup')}><Tooltip>Pickup · {placeName(current.pickup)}</Tooltip></Marker>}
           {current?.status === 'IN_PROGRESS' && <Marker position={[current.dropoff.lat, current.dropoff.lon]} icon={stopIcon('drop')}><Tooltip>Drop · {placeName(current.dropoff)}</Tooltip></Marker>}
-          {pos && <Marker position={[pos.lat, pos.lon]} zIndexOffset={1000}
-                          icon={driverIcon(profile.vehicleType, onDuty ? '#191919' : '#8a8a8a', true)}><Tooltip>You</Tooltip></Marker>}
+          {pos && <MovingMarker position={[pos.lat, pos.lon]} zIndexOffset={1000} duration={gpsPos ? 800 : 1500}
+                                icon={driverIcon(profile.vehicleType, onDuty ? '#191919' : '#8a8a8a', true)}><Tooltip>You</Tooltip></MovingMarker>}
         </MapBase>
-        <div className="d-map-hint">Tap the map to move your {v.name.toLowerCase()} (demo GPS)</div>
+        <div className="d-map-hint">
+          {gpsOn
+            ? gps.error ?? (gps.fix ? `Live GPS · ±${Math.round(gps.fix.accuracy)} m` : 'Getting your GPS location…')
+            : `Tap the map to move your ${v.name.toLowerCase()} (demo)`}
+        </div>
+        <button className={`d-gps ${gpsOn ? 'on' : ''} ${gps.error ? 'bad' : ''}`} onClick={() => setGpsOn(!gpsOn)}
+                title="Use this phone's GPS as your location">
+          ◎ GPS {gpsOn ? 'ON' : 'OFF'}
+        </button>
       </div>
 
       <section className="d-sheet">
@@ -193,12 +239,14 @@ function Dashboard({ profile, onLogout }: { profile: Profile; onLogout: () => vo
             <div className="d-facts">
               <div><small>Fare</small><b>{fmtMoney(current.fare.totalFare)}</b></div>
               <div><small>Payment</small><b>{current.paymentMethod === 'UPI' ? 'UPI' : 'Cash'}</b></div>
-              <div><small>{current.status === 'IN_PROGRESS' ? 'To drop' : 'To pickup'}</small><b>{pos && target ? fmtKm(haversineKm(pos, target)) : '—'}</b></div>
+              <div><small>{current.status === 'IN_PROGRESS' ? 'To drop' : 'To pickup'}</small><b>{nav.aheadKm !== undefined ? fmtKm(nav.aheadKm) : pos && target ? fmtKm(haversineKm(pos, target)) : '—'}</b></div>
             </div>
 
             {current.status === 'DRIVER_ASSIGNED' && !atPickup && (
               <div className="d-actions">
-                <button className="d-primary" disabled={busy} onClick={() => moveTo(current.pickup)}>Reached pickup</button>
+                <NavButtons gpsOn={gpsOn} driving={driving} busy={busy} canDrive={!!nav.ahead}
+                            onDrive={() => setDriving(!driving)} onArrive={() => { setDriving(false); void moveTo(current.pickup); }}
+                            arriveLabel="Reached pickup" />
               </div>
             )}
             {current.status === 'DRIVER_ASSIGNED' && atPickup && (
@@ -216,7 +264,9 @@ function Dashboard({ profile, onLogout }: { profile: Profile; onLogout: () => vo
             {current.status === 'IN_PROGRESS' && (
               <div className="d-actions">
                 {!atDrop
-                  ? <button className="d-primary" disabled={busy} onClick={() => moveTo(current.dropoff)}>Reached drop</button>
+                  ? <NavButtons gpsOn={gpsOn} driving={driving} busy={busy} canDrive={!!nav.ahead}
+                                onDrive={() => setDriving(!driving)} onArrive={() => { setDriving(false); void moveTo(current.dropoff); }}
+                                arriveLabel="Reached drop" />
                   : <button className="d-primary" disabled={busy}
                             onClick={() => run(async () => { const t = await api.tripAction(current.id, 'complete'); setSummary(t); })}>
                       End ride
@@ -261,7 +311,7 @@ function RideRequest({ trip, pos, busy, error, onAccept, onDecline }: {
   const total = 20_000;
   const left = Math.max(0, expires - now);
   const toPickup = pos ? haversineKm(pos, trip.pickup) : trip.offer!.distanceKm;
-  const tripKm = haversineKm(trip.pickup, trip.dropoff);
+  const tripKm = trip.fare.distanceKm ?? haversineKm(trip.pickup, trip.dropoff); // road distance the fare was priced on
   const R = 26, C = 2 * Math.PI * R;
   return (
     <div className="d-card d-request">
@@ -289,5 +339,19 @@ function RideRequest({ trip, pos, busy, error, onAccept, onDecline }: {
       </div>
       {error && <p className="d-error">{error}</p>}
     </div>
+  );
+}
+
+/** With live GPS the driver just drives; in the demo the vehicle can drive itself along the road route. */
+function NavButtons({ gpsOn, driving, busy, canDrive, onDrive, onArrive, arriveLabel }: {
+  gpsOn: boolean; driving: boolean; busy: boolean; canDrive: boolean;
+  onDrive: () => void; onArrive: () => void; arriveLabel: string;
+}) {
+  if (gpsOn) return <p className="d-muted">Follow the yellow route. Your position updates from GPS.</p>;
+  return (
+    <>
+      <button className="d-primary" disabled={!canDrive} onClick={onDrive}>{driving ? 'Pause' : 'Navigate (demo drive)'}</button>
+      <button className="d-ghost" disabled={busy} onClick={onArrive}>{arriveLabel}</button>
+    </>
   );
 }
