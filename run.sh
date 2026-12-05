@@ -120,16 +120,18 @@ download() { # url dest
 # ---------------------------------------------------------------- tools
 java_major() { "$1" -version 2>&1 | awk -F'"' '/version/ {split($2, v, "."); print (v[1] == "1" ? v[2] : v[1]); exit}'; }
 
+is_java21() { [ -n "$1" ] && [ -x "$1/bin/java" ] && [ -x "$1/bin/javac" ] && [ "$(java_major "$1/bin/java")" = 21 ]; }
+
+# Exactly Java 21 (the version the project is built and tested with), even if a newer one is installed too:
+# your JAVA_HOME if it is 21, else an installed 21, else a private copy downloaded into ~/.safar.
 ensure_java() {
-  if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/java" ] && [ "$(java_major "$JAVA_HOME/bin/java")" -ge 21 ]; then return; fi
-  if command -v java >/dev/null && [ "$(java_major java)" -ge 21 ] 2>/dev/null; then
-    if [ "$OS" = mac ] && /usr/libexec/java_home -v 21+ >/dev/null 2>&1; then
-      JAVA_HOME="$(/usr/libexec/java_home -v 21+)"
-    else
-      JAVA_HOME="$(cd "$(dirname "$(readlink -f "$(command -v java)" 2>/dev/null || command -v java)")/.." && pwd)"
-    fi
-    export JAVA_HOME; return
+  if is_java21 "${JAVA_HOME:-}"; then export JAVA_HOME; return; fi
+  local h=""
+  if [ "$OS" = mac ]; then h="$(/usr/libexec/java_home -v 21 2>/dev/null || true)"; fi
+  if ! is_java21 "$h" && command -v java >/dev/null; then
+    h="$(cd "$(dirname "$(readlink -f "$(command -v java)" 2>/dev/null || command -v java)")/.." && pwd)"
   fi
+  if is_java21 "$h"; then export JAVA_HOME="$h"; return; fi
   local home
   home="$(dirname "$(dirname "$(find "$TOOLS/jdk21" -maxdepth 5 -type f -path '*/bin/java' 2>/dev/null | head -1)")")"
   if [ ! -x "$home/bin/java" ]; then
@@ -149,7 +151,8 @@ ensure_java() {
 }
 
 ensure_maven() {
-  if command -v mvn >/dev/null; then MVN=mvn; return; fi
+  # Always this project's own Maven, never one already installed (e.g. Homebrew's): those can run on another
+  # Java or read personal settings, and then build files that Java 21 cannot load ("wrong version 69.0").
   MVN="$TOOLS/apache-maven-$MAVEN_VERSION/bin/mvn"
   if [ ! -x "$MVN" ]; then
     download "https://archive.apache.org/dist/maven/maven-3/$MAVEN_VERSION/binaries/apache-maven-$MAVEN_VERSION-bin.tar.gz" "$TOOLS/maven.tar.gz"
@@ -256,13 +259,38 @@ build() {
   # MAVEN_OPTS or another tool asks for a newer one (that fails with "release version NN not supported").
   # If a build fails, retry once from scratch: old output in */target (for example compiled by a newer Java,
   # "class file has wrong version 69.0, should be 65.0") is never reused by an incremental build.
-  (cd "$ROOT" && "$MVN" -q -DskipTests -Djava.version=21 -Dmaven.compiler.release=21 install) || {
+  # MAVEN_SKIP_RC: ignore ~/.mavenrc and /etc/mavenrc, which can point Maven at another Java.
+  mvn21() { (cd "$ROOT" && MAVEN_SKIP_RC=true MAVEN_OPTS="" MAVEN_ARGS="" JAVA_HOME="$JAVA_HOME" \
+    "$MVN" -q -DskipTests -Djava.version=21 -Dmaven.compiler.release=21 "$@"); }
+  # Files built earlier by another Java can't be loaded by Java 21: start from scratch if any are found.
+  if [ -n "$(stale_classes)" ]; then
+    warn "Old build output from another Java version found; rebuilding from scratch"
+    mvn21 clean >/dev/null || true
+  fi
+  # If a build fails, retry once from scratch: old output in */target is never reused that way.
+  mvn21 install || {
     warn "Build failed; removing old build output and building again from scratch"
-    (cd "$ROOT" && "$MVN" -q -DskipTests -Djava.version=21 -Dmaven.compiler.release=21 clean install)
+    mvn21 clean install
   } || die "Maven build failed.
    If it says \"release version NN not supported\", your copy asks for a newer Java than 21: run
    git diff -- pom.xml '*/pom.xml'   and   git checkout -- pom.xml '*/pom.xml'   then ./run.sh again."
+  local bad; bad="$(stale_classes)"
+  if [ -n "$bad" ]; then
+    die "The build produced files for a Java newer than 21 ($bad). Maven used: $(MAVEN_SKIP_RC=true JAVA_HOME="$JAVA_HOME" "$MVN" -v 2>&1 | head -3 | tr '\n' ' ')
+   Please paste this message to whoever helps you with Safar."
+  fi
   ok "Services built"
+}
+
+# Prints the first class file in a module's build output whose format is not Java 21 (major version 65).
+stale_classes() {
+  local m f v
+  for m in common location-service pricing-service matching-service trip-service; do
+    f="$(find "$ROOT/$m/target/classes" -name '*.class' -print -quit 2>/dev/null)"
+    [ -n "$f" ] || continue
+    v="$(od -An -tu1 -j7 -N1 "$f" 2>/dev/null | tr -d ' ')"
+    if [ -n "$v" ] && [ "$v" != 65 ]; then echo "$m: class version $v"; return; fi
+  done
 }
 
 start_services() {
