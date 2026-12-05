@@ -97,8 +97,11 @@ cached in Redis and behind a `geocoding` circuit breaker; if it can't be reached
 list of 78 Indian cities and pins are named "Near <city>". Set `GEOCODER_URL` to use your own Photon. Every pickup
 and drop keeps the exact coordinates where the pin was put, with its address, which the driver sees on the ride
 request. Rides must start and end in India and be at most 150 km (straight line) apart; the API refuses others
-with a clear reason. The map is CARTO Voyager (street names, buildings, landmarks) at retina resolution, zoomable to
-street level (20).
+with a clear reason. **Satellite map by default**: Esri World Imagery (sub-metre satellite and aerial photos of Indian cities)
+with road and place-name overlays, zoomable to 21, so a pickup can be placed on the right gate or building. The
+**🗺️ Map / 🛰️ Satellite** button (bottom-left of every map) switches to the CARTO Voyager street map; the choice is
+remembered. To use your own imagery provider, set `VITE_SATELLITE_TILE_URL` in `frontend/.env.local` (see
+`.env.example`).
 
 **Roads and GPS.** Routes come from an [OSRM](https://project-osrm.org) routing engine through pricing-service
 (`GET /api/v1/routes`): fares use the road distance and driving time (OSRM time × 1.6 for city traffic), the maps draw

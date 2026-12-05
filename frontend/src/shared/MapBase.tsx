@@ -1,9 +1,10 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { MapContainer, TileLayer, useMap, useMapEvents } from 'react-leaflet';
 import type { GeoPoint } from './api';
 import { INDIA_CENTER, INDIA_ZOOM } from './geo';
+import { useLocalStorage } from './hooks';
 
 // CARTO Voyager basemap (OpenStreetMap data): street names, house-level detail and landmarks across India,
 // at retina resolution. With VITE_CARTO_API_KEY (frontend/.env.local, never committed) the keyed endpoint is
@@ -14,25 +15,85 @@ export const TILE_URL = CARTO_KEY
   ? `https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=${encodeURIComponent(CARTO_KEY)}`
   : 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
 
+// Satellite: Esri World Imagery (sub-metre aerial/satellite photos for Indian cities), with Esri's road and
+// place-name overlays so streets and localities stay readable. VITE_SATELLITE_TILE_URL overrides the imagery
+// (e.g. a MapTiler or Mapbox satellite URL with your own key, kept in frontend/.env.local).
+const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services';
+export const SATELLITE_URL = (import.meta.env.VITE_SATELLITE_TILE_URL as string | undefined)
+  || `${ESRI}/World_Imagery/MapServer/tile/{z}/{y}/{x}`;
+const ROADS_URL = `${ESRI}/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}`;
+const LABELS_URL = `${ESRI}/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}`;
+const ESRI_ATTRIBUTION = 'Imagery &copy; <a href="https://www.esri.com">Esri</a>, Maxar, Earthstar Geographics, and the GIS User Community';
+
+export type MapStyle = 'satellite' | 'streets';
+
+/** Satellite or street map, remembered per browser; satellite by default. */
+export function useMapStyle() {
+  return useLocalStorage<MapStyle>('safar.mapStyle', () => 'satellite');
+}
+
 export function MapBase({ children, center = INDIA_CENTER, zoom = INDIA_ZOOM, className }: {
   children?: ReactNode; center?: GeoPoint; zoom?: number; className?: string;
 }) {
+  const [style, setStyle] = useMapStyle();
   return (
-    <MapContainer center={[center.lat, center.lon]} zoom={zoom} className={`map ${className ?? ''}`}
-                  zoomControl={false} attributionControl maxZoom={20} minZoom={4}
+    <MapContainer center={[center.lat, center.lon]} zoom={zoom} className={`map map-${style} ${className ?? ''}`}
+                  zoomControl={false} attributionControl maxZoom={21} minZoom={4}
                   maxBounds={[[2, 60], [40, 105]]} maxBoundsViscosity={0.8}>
-      <TileLayer
-        url={TILE_URL}
-        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
-        subdomains="abcd"
-        maxNativeZoom={19}
-        maxZoom={20}
-        detectRetina={false}
-      />
+      {style === 'satellite' ? (
+        <>
+          {/* Imagery is native to zoom 19 almost everywhere in India; closer zooms enlarge it. */}
+          <TileLayer key="sat" url={SATELLITE_URL} attribution={ESRI_ATTRIBUTION} maxNativeZoom={19} maxZoom={21} />
+          <TileLayer key="roads" url={ROADS_URL} maxNativeZoom={19} maxZoom={21} opacity={0.9} />
+          <TileLayer key="labels" url={LABELS_URL} maxNativeZoom={19} maxZoom={21} />
+        </>
+      ) : (
+        <TileLayer
+          key="streets"
+          url={TILE_URL}
+          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
+          subdomains="abcd"
+          maxNativeZoom={19}
+          maxZoom={21}
+          detectRetina={false}
+        />
+      )}
+      <StyleToggle style={style} onChange={setStyle} />
       <ZoomBottomRight />
       {children}
     </MapContainer>
   );
+}
+
+/** Map / Satellite switch, bottom-left on the map. */
+function StyleToggle({ style, onChange }: { style: MapStyle; onChange: (s: MapStyle) => void }) {
+  const map = useMap();
+  const btn = useRef<HTMLButtonElement>();
+  const handler = useRef(onChange);
+  handler.current = onChange;
+  useEffect(() => {
+    const Control = L.Control.extend({
+      onAdd() {
+        const b = L.DomUtil.create('button', 'map-style-btn') as HTMLButtonElement;
+        b.type = 'button';
+        L.DomEvent.disableClickPropagation(b);
+        b.addEventListener('click', () => handler.current(b.dataset.next as MapStyle));
+        btn.current = b;
+        return b;
+      },
+    });
+    const c = new Control({ position: 'bottomleft' }).addTo(map);
+    return () => { c.remove(); };
+  }, [map]);
+  useEffect(() => {
+    const b = btn.current;
+    if (!b) return;
+    const next: MapStyle = style === 'satellite' ? 'streets' : 'satellite';
+    b.dataset.next = next;
+    b.innerHTML = next === 'satellite' ? '🛰️ Satellite' : '🗺️ Map';
+    b.title = next === 'satellite' ? 'Show satellite imagery' : 'Show the street map';
+  }, [style]);
+  return null;
 }
 
 function ZoomBottomRight() {
