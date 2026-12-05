@@ -21,6 +21,8 @@ import java.util.Set;
  * <ul>
  *   <li>search: Autocomplete. Suggestions carry a place id but no coordinates; the app asks for {@link #details}
  *       of the one picked. Both calls carry the same session token, which Google bills as one search.</li>
+ *   <li>textSearch: every matching place (up to 20, with coordinates), to show more than autocomplete's 5.</li>
+ *   <li>nearby: places around a point, nearest first.</li>
  *   <li>reverse: Geocoding API, the street address at a map pin.</li>
  * </ul>
  * Google's terms do not allow storing its place content, so these answers are not cached (place ids may be).
@@ -96,20 +98,86 @@ public class GooglePlacesClient {
                 .header("X-Goog-Api-Key", props.apiKey())
                 .header("X-Goog-FieldMask", "id,displayName,formattedAddress,location,addressComponents,types")
                 .retrieve().body(JsonNode.class);
-        if (p == null || p.path("location").isMissingNode()) return null;
+        return p == null ? null : toPlace(p, placeId);
+    }
+
+    /** Fields asked for in text and nearby searches (they come with coordinates, so no details call is needed). */
+    static final String LIST_MASK = "places.id,places.displayName,places.formattedAddress,places.location,"
+            + "places.addressComponents,places.types";
+
+    /**
+     * Text Search: every place Google knows that matches the text (shops, offices, societies, streets…), up to
+     * 20, with coordinates. Autocomplete stops at 5 suggestions; this fills the list. Inside India only.
+     */
+    @CircuitBreaker(name = "googlePlaces")
+    public List<Place> textSearch(String query, Double lat, Double lon, int limit) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("textQuery", query);
+        body.put("regionCode", "in");
+        body.put("languageCode", props.language());
+        body.put("pageSize", Math.max(1, Math.min(limit, 20)));
+        if (lat != null && lon != null) {
+            body.put("locationBias", Map.of("circle", Map.of(
+                    "center", Map.of("latitude", lat, "longitude", lon), "radius", 50_000.0)));
+        } else {
+            body.put("locationRestriction", Map.of("rectangle", Map.of(
+                    "low", Map.of("latitude", 6.5, "longitude", 68.0), "high", Map.of("latitude", 37.2, "longitude", 97.5))));
+        }
+        return list(places.post().uri("/v1/places:searchText")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header("X-Goog-Api-Key", props.apiKey())
+                .header("X-Goog-FieldMask", LIST_MASK)
+                .body(body).retrieve().body(JsonNode.class), limit);
+    }
+
+    /**
+     * Places around a point, nearest first: what's at the pickup ("you are at …") and spots to choose from
+     * before typing anything.
+     */
+    @CircuitBreaker(name = "googlePlaces")
+    public List<Place> nearby(double lat, double lon, double radiusMeters, int limit) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("maxResultCount", Math.max(1, Math.min(limit, 20)));
+        body.put("rankPreference", "DISTANCE");
+        body.put("regionCode", "in");
+        body.put("languageCode", props.language());
+        body.put("locationRestriction", Map.of("circle", Map.of(
+                "center", Map.of("latitude", lat, "longitude", lon), "radius", Math.max(1, Math.min(radiusMeters, 50_000)))));
+        return list(places.post().uri("/v1/places:searchNearby")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header("X-Goog-Api-Key", props.apiKey())
+                .header("X-Goog-FieldMask", LIST_MASK)
+                .body(body).retrieve().body(JsonNode.class), limit);
+    }
+
+    private List<Place> list(JsonNode res, int limit) {
+        List<Place> out = new ArrayList<>();
+        if (res == null) return out;
+        for (JsonNode p : res.path("places")) {
+            Place place = toPlace(p, null);
+            if (place != null) out.add(place);
+            if (out.size() >= limit) break;
+        }
+        return out;
+    }
+
+    /** A Places (New) place object, or null if it has no location or isn't in India. */
+    private static Place toPlace(JsonNode p, String fallbackId) {
+        if (p.path("location").isMissingNode()) return null;
         Map<String, String> parts = components(p.path("addressComponents"), "longText");
         if (!"IN".equalsIgnoreCase(components(p.path("addressComponents"), "shortText").getOrDefault("country", "IN"))) {
             return null;
         }
+        String id = p.path("id").asText(fallbackId == null ? "" : fallbackId);
         String name = p.path("displayName").path("text").asText("");
         return new Place(name, trimName(p.path("formattedAddress").asText(""), name), city(parts),
                 parts.get("administrative_area_level_1"), p.path("location").path("latitude").asDouble(),
                 p.path("location").path("longitude").asDouble(), p.path("types").path(0).asText("place").replace('_', ' '),
-                "google", ID_PREFIX + p.path("id").asText(placeId));
+                "google", id.isEmpty() ? null : ID_PREFIX + id);
     }
 
     /** The street address at a pin; the pin itself stays exactly where it was dropped. */
-    @CircuitBreaker(name = "googlePlaces")
+    @CircuitBreaker(name = "googleGeocoding")
     public Place reverse(double lat, double lon) {
         JsonNode res = geocode.get().uri(u -> u.path("/maps/api/geocode/json")
                         .queryParam("latlng", String.format(Locale.ROOT, "%.6f,%.6f", lat, lon))

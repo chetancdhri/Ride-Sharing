@@ -97,6 +97,12 @@ resilience4j:
         permitted-number-of-calls-in-half-open-state: 2
         ignore-exceptions:
           - java.lang.IllegalArgumentException
+      googleGeocoding: # separate from googlePlaces: a key without the Geocoding API must not switch off search
+        sliding-window-size: 10
+        minimum-number-of-calls: 4
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 5m
+        permitted-number-of-calls-in-half-open-state: 2
       geocoding:
         sliding-window-size: 10
         minimum-number-of-calls: 4

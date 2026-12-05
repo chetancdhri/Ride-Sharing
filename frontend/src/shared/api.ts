@@ -142,6 +142,8 @@ export const api = {
     http<RoadRoute>(`/api/v1/routes?${qs({ fromLat: from.lat, fromLon: from.lon, toLat: to.lat, toLon: to.lon })}`),
   searchPlaces: (q: string, near?: GeoPoint | null, limit = 6, session?: string) =>
     http<Place[]>(`/api/v1/places?${qs({ q, lat: near?.lat, lon: near?.lon, limit, session })}`),
+  nearbyPlaces: (p: GeoPoint, limit = 12) =>
+    http<Place[]>(`/api/v1/places/nearby?${qs({ lat: p.lat, lon: p.lon, limit })}`),
   placeDetails: (id: string, session?: string) => http<Place>(`/api/v1/places/details?${qs({ id, session })}`),
   reverse: (p: GeoPoint) => http<Place>(`/api/v1/places/reverse?${qs({ lat: p.lat, lon: p.lon })}`),
   cities: () => http<City[]>('/api/v1/places/cities'),

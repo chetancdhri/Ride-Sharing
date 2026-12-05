@@ -19,6 +19,18 @@ const newSession = () =>
   (crypto.randomUUID?.() ?? `${Date.now().toString(16)}-${Math.random().toString(16).slice(2)}`);
 
 const reverseCache = new Map<string, Promise<GeoPoint>>();
+const nearbyCache = new Map<string, Promise<Place[]>>();
+
+/** Google places around a point (~150 m grid), nearest first; empty without Google. */
+function placesAround(p: GeoPoint): Promise<Place[]> {
+  const k = `${p.lat.toFixed(3)},${p.lon.toFixed(3)}`;
+  let hit = nearbyCache.get(k);
+  if (!hit) {
+    hit = api.nearbyPlaces(p, 12).catch(() => { nearbyCache.delete(k); return [] as Place[]; });
+    nearbyCache.set(k, hit);
+  }
+  return hit;
+}
 
 /** The exact point with the address the geocoder finds there ("12, MG Road" …). Never moves the point. */
 export function describe(p: GeoPoint): Promise<GeoPoint> {
@@ -51,8 +63,16 @@ const KIND_ICON: Record<string, string> = {
   station: '🚉', railway: '🚉', 'bus station': '🚌', bus_stop: '🚌', aerodrome: '✈️', airport: '✈️', city: '🏙️',
   town: '🏘️', village: '🏡', hospital: '🏥', university: '🎓', college: '🎓', school: '🏫', mall: '🛍️',
   restaurant: '🍽️', hotel: '🏨', place_of_worship: '🛕', park: '🌳', house: '🏠', residential: '🏠',
+  // Google place types
+  'train station': '🚉', 'transit station': '🚉', 'subway station': '🚇', 'light rail station': '🚇',
+  'shopping mall': '🛍️', 'supermarket': '🛒', 'grocery store': '🛒', 'store': '🛍️', 'cafe': '☕', 'bakery': '🥐',
+  'lodging': '🏨', 'hindu temple': '🛕', 'church': '⛪', 'mosque': '🕌', 'gurudwara': '🛕', 'tourist attraction': '📸',
+  'museum': '🏛️', 'bank': '🏦', 'atm': '🏧', 'pharmacy': '💊', 'doctor': '🩺', 'gym': '🏋️', 'movie theater': '🎬',
+  'gas station': '⛽', 'parking': '🅿️', 'route': '🛣️', 'street address': '🏠', 'premise': '🏢', 'apartment complex': '🏢',
+  'corporate office': '🏢', 'sublocality': '🏘️', 'sublocality level 1': '🏘️', 'locality': '🏙️', 'neighborhood': '🏘️',
+  'stadium': '🏟️', 'zoo': '🦁', 'bus stop': '🚌',
 };
-const iconFor = (kind: string) => KIND_ICON[kind] ?? KIND_ICON[kind.replace(' ', '_')] ?? '📍';
+const iconFor = (kind: string) => KIND_ICON[kind] ?? KIND_ICON[kind.replace(/ /g, '_')] ?? KIND_ICON[kind.replace(/_/g, ' ')] ?? '📍';
 
 /**
  * "Where to?" box: type any address, landmark, station or area in India and pick from suggestions.
@@ -68,9 +88,19 @@ export function PlaceSearch({ value, placeholder, near, onPick, onFocus, classNa
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [hi, setHi] = useState(0);
+  const [around, setAround] = useState<Place[]>([]);
   const seq = useRef(0);
   // One search session per use of the box (typing + the pick), which Google bills as a single search.
   const session = useRef(newSession());
+
+  // Before anything is typed: the places around `near`, to pick from straight away.
+  useEffect(() => {
+    if (!open || !near) return;
+    let alive = true;
+    void placesAround(near).then((r) => { if (alive) setAround(r); });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, near?.lat, near?.lon]);
 
   useEffect(() => {
     const q = text.trim();
@@ -78,7 +108,7 @@ export function PlaceSearch({ value, placeholder, near, onPick, onFocus, classNa
     const id = ++seq.current;
     setBusy(true);
     const t = setTimeout(() => {
-      api.searchPlaces(q, near, 6, session.current)
+      api.searchPlaces(q, near, 15, session.current)
         .then((r) => { if (seq.current === id) { setResults(r); setError(r.length ? undefined : 'No matching place in India'); setHi(0); } })
         .catch((e) => { if (seq.current === id) setError(e instanceof Error ? e.message : String(e)); })
         .finally(() => { if (seq.current === id) setBusy(false); });
@@ -96,36 +126,42 @@ export function PlaceSearch({ value, placeholder, near, onPick, onFocus, classNa
       .finally(() => setPicking(false));
   };
 
+  const typing = text.trim().length >= 2;
+  const shown = typing ? results : around;
+  const choose = (i: number) => { if (shown[i]) pick(shown[i]); };
+
   return (
     <div className={`ps ${className}`}>
       <input
         className="ps-input" value={open ? text : value ? placeName(value) : ''} placeholder={placeholder}
         autoFocus={autoFocus} spellCheck={false} autoComplete="off"
-        onFocus={(e) => { setOpen(true); setText(''); onFocus?.(); e.currentTarget.select(); }}
+        onFocus={(e) => { setOpen(true); setText(''); setHi(0); onFocus?.(); e.currentTarget.select(); }}
+        onClick={(e) => { if (!open) { setOpen(true); setText(''); setHi(0); onFocus?.(); e.currentTarget.select(); } }}
         onBlur={() => setTimeout(() => setOpen(false), 150)}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'ArrowDown') { e.preventDefault(); setHi((h) => Math.min(h + 1, results.length - 1)); }
+          if (e.key === 'ArrowDown') { e.preventDefault(); setHi((h) => Math.min(h + 1, shown.length - 1)); }
           if (e.key === 'ArrowUp') { e.preventDefault(); setHi((h) => Math.max(h - 1, 0)); }
-          if (e.key === 'Enter' && results[hi]) { e.preventDefault(); pick(results[hi]); (e.target as HTMLInputElement).blur(); }
+          if (e.key === 'Enter' && shown[hi]) { e.preventDefault(); choose(hi); (e.target as HTMLInputElement).blur(); }
           if (e.key === 'Escape') (e.target as HTMLInputElement).blur();
         }}
       />
       {!open && value?.address && <div className="ps-detail">{value.address}</div>}
-      {open && (text.trim().length >= 2 || extra) && (
+      {open && (typing || extra || around.length > 0) && (
         <ul className="ps-list" onMouseDown={(e) => e.preventDefault()}>
           {extra && <li className="ps-extra">{extra}</li>}
-          {busy && !results.length && text.trim().length >= 2 && <li className="ps-note">Searching…</li>}
+          {busy && !results.length && typing && <li className="ps-note">Searching…</li>}
           {picking && <li className="ps-note">Finding the exact spot…</li>}
-          {!busy && error && <li className="ps-note">{error}</li>}
-          {results.map((p, i) => (
+          {typing && !busy && error && <li className="ps-note">{error}</li>}
+          {!typing && around.length > 0 && <li className="ps-head">Places nearby</li>}
+          {shown.map((p, i) => (
             <li key={p.id ?? `${p.lat},${p.lon},${p.name}`} className={i === hi ? 'on' : ''} onMouseEnter={() => setHi(i)}
-                onClick={() => pick(p)}>
+                onClick={() => choose(i)}>
               <span className="ps-icon">{iconFor(p.kind)}</span>
               <span className="ps-text"><b>{p.name}</b><small>{p.address}</small></span>
             </li>
           ))}
-            {results.some((p) => p.source === 'google') && (
+          {shown.some((p) => p.source === 'google') && (
             <li className="ps-note ps-google"><img src="https://maps.gstatic.com/mapfiles/api-3/images/powered-by-google-on-white3_hdpi.png"
               alt="Powered by Google" height={14} /></li>
           )}

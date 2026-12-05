@@ -31,6 +31,12 @@ public class PlacesController {
         return places.details(id, session);
     }
 
+    /** Places around a point (the pickup), nearest first: things to pick before typing anything. */
+    @GetMapping("/nearby")
+    public List<Place> nearby(@RequestParam double lat, @RequestParam double lon, @RequestParam(defaultValue = "12") int limit) {
+        return places.nearby(lat, lon, limit);
+    }
+
     @GetMapping("/reverse")
     public Place reverse(@RequestParam double lat, @RequestParam double lon) {
         return places.reverse(lat, lon);

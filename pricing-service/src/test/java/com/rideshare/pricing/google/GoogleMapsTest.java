@@ -183,6 +183,71 @@ class GoogleMapsTest {
         assertThat(service.reverse(31.1048, 77.1734).name()).contains("Shimla");
     }
 
+    private static final String SHANIWAR_WADA = """
+            {"id":"ChIJ_shaniwar_wada_1","displayName":{"text":"Shaniwar Wada"},
+             "formattedAddress":"Shaniwar Wada, Shaniwar Peth, Pune, Maharashtra 411030, India",
+             "location":{"latitude":18.5195,"longitude":73.8553},"types":["tourist_attraction"],
+             "addressComponents":[{"longText":"Pune","shortText":"Pune","types":["locality"]},
+               {"longText":"Maharashtra","shortText":"MH","types":["administrative_area_level_1"]},
+               {"longText":"India","shortText":"IN","types":["country"]}]}""";
+
+    @Test
+    void searchAddsGoogleTextSearchResultsToTheFiveSuggestions() throws Exception {
+        var props = fakeGoogle(Map.of(
+                "/v1/places:autocomplete", """
+                        {"suggestions":[{"placePrediction":{"placeId":"ChIJ_shaniwar_wada_1","text":{"text":"Shaniwar Wada"},
+                          "structuredFormat":{"mainText":{"text":"Shaniwar Wada"},"secondaryText":{"text":"Shaniwar Peth, Pune"}},
+                          "types":["tourist_attraction"]}}]}
+                        """,
+                "/v1/places:searchText", "{\"places\":[" + SHANIWAR_WADA + """
+                        ,{"id":"ChIJ_wada_cafe_2","displayName":{"text":"Wada Cafe"},
+                          "formattedAddress":"Wada Cafe, Kasba Peth, Pune, Maharashtra 411011, India",
+                          "location":{"latitude":18.5201,"longitude":73.8590},"types":["cafe"],
+                          "addressComponents":[{"longText":"Pune","shortText":"Pune","types":["locality"]},
+                            {"longText":"India","shortText":"IN","types":["country"]}]},
+                         {"id":"ChIJ_wada_far_3","displayName":{"text":"Wada"},"formattedAddress":"Wada, Nepal",
+                          "location":{"latitude":27.7,"longitude":85.3},
+                          "addressComponents":[{"longText":"Nepal","shortText":"NP","types":["country"]}]}]}
+                        """), "k");
+        @SuppressWarnings("unchecked") ValueOperations<String, String> ops = mock(ValueOperations.class);
+        StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        when(redis.opsForValue()).thenReturn(ops);
+        var places = new PlacesProperties("http://127.0.0.1:9", null, null, null, null, null);
+        var service = new PlaceService(new PhotonClient(RestClient.builder(), places),
+                new GooglePlacesClient(RestClient.builder(), props), redis, places);
+
+        List<Place> found = service.search("wada", 18.52, 73.85, 10, "sess-12345678");
+        assertThat(found).extracting(Place::name).containsExactly("Shaniwar Wada", "Wada Cafe"); // merged, Nepal dropped
+        assertThat(found.get(0).address()).isEqualTo("Shaniwar Peth, Pune"); // the suggestion's wording…
+        assertThat(found.get(0).lat()).isEqualTo(18.5195);                     // …with Google's coordinates
+        assertThat(found.get(1).city()).isEqualTo("Pune");
+        assertThat(seen.get("/v1/places:searchText")).startsWith("POST key=k")
+                .contains("mask=" + GooglePlacesClient.LIST_MASK).contains("\"pageSize\":10").contains("locationBias");
+    }
+
+    @Test
+    void nearbyListsPlacesAroundThePickupAndNamesPinsWhenGeocodingIsRefused() throws Exception {
+        var props = fakeGoogle(Map.of(
+                "/maps/api/geocode/json", "{\"status\":\"REQUEST_DENIED\"}",
+                "/v1/places:searchNearby", "{\"places\":[" + SHANIWAR_WADA + "]}"), "k");
+        @SuppressWarnings("unchecked") ValueOperations<String, String> ops = mock(ValueOperations.class);
+        StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        when(redis.opsForValue()).thenReturn(ops);
+        var places = new PlacesProperties("http://127.0.0.1:9", null, null, null, null, null);
+        var service = new PlaceService(new PhotonClient(RestClient.builder(), places),
+                new GooglePlacesClient(RestClient.builder(), props), redis, places);
+
+        assertThat(service.nearby(18.5196, 73.8554, 12)).extracting(Place::name).containsExactly("Shaniwar Wada");
+        assertThat(seen.get("/v1/places:searchNearby")).contains("\"rankPreference\":\"DISTANCE\"");
+
+        Place on = service.reverse(18.5195, 73.8553);
+        assertThat(on.name()).isEqualTo("Shaniwar Wada");
+        Place near = service.reverse(18.5200, 73.8560); // ~90 m away
+        assertThat(near.name()).isEqualTo("Near Shaniwar Wada");
+        assertThat(near.lat()).isEqualTo(18.5200); // the pin stays put
+        assertThat(near.source()).isEqualTo("google");
+    }
+
     @Test
     void googleIsOffWithoutAKey() {
         assertThat(new GoogleMapsProperties(" ", null, null, null, null, null, null, null).enabled()).isFalse();

@@ -10,8 +10,13 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Address search and reverse geocoding for anywhere in India. Answers are cached in Redis (addresses rarely
@@ -24,6 +29,8 @@ public class PlaceService {
 
     private static final Logger log = LoggerFactory.getLogger(PlaceService.class);
     private static final ObjectMapper JSON = new ObjectMapper();
+    /** Most places one search returns (Google's text search gives up to 20). */
+    public static final int MAX_RESULTS = 20;
     private static final TypeReference<List<Place>> PLACES = new TypeReference<>() {
     };
 
@@ -61,15 +68,11 @@ public class PlaceService {
         if (lat != null && lon != null) {
             GeoUtils.validate(lat, lon);
         }
-        int n = Math.max(1, Math.min(limit, 10));
+        int n = Math.max(1, Math.min(limit, MAX_RESULTS));
         if (useGoogle()) {
-            try {
-                List<Place> found = google.autocomplete(q, lat, lon, n, cleanSession(session));
-                if (!found.isEmpty()) {
-                    return found;
-                }
-            } catch (RuntimeException e) {
-                log.debug("Google Places unavailable ({}), using OpenStreetMap", e.toString());
+            List<Place> found = googleSearch(q, lat, lon, n, cleanSession(session));
+            if (!found.isEmpty()) {
+                return found;
             }
         }
         // Results near the user rank first, so the cache key includes the bias area (~11 km).
@@ -92,6 +95,68 @@ public class PlaceService {
         }
     }
 
+    /**
+     * Google's suggestions and Google's full text search together: autocomplete is best at what you're typing
+     * but stops at 5; text search adds every other matching place (up to 20, with coordinates). Both run at once.
+     */
+    private List<Place> googleSearch(String q, Double lat, Double lon, int n, String session) {
+        CompletableFuture<List<Place>> text = CompletableFuture.supplyAsync(() -> google.textSearch(q, lat, lon, n));
+        List<Place> suggestions = List.of();
+        try {
+            suggestions = google.autocomplete(q, lat, lon, n, session);
+        } catch (RuntimeException e) {
+            log.debug("Google autocomplete unavailable ({})", e.toString());
+        }
+        List<Place> more = List.of();
+        try {
+            more = text.get(4, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            text.cancel(true);
+            log.debug("Google text search unavailable ({})", e.toString());
+        }
+        if (suggestions.isEmpty() && more.isEmpty()) {
+            log.debug("Google Places gave nothing for '{}', using OpenStreetMap", q);
+        }
+        return merge(suggestions, more, n);
+    }
+
+    /** Suggestions first; a place found by both keeps the suggestion's wording and gains the coordinates. */
+    static List<Place> merge(List<Place> suggestions, List<Place> more, int n) {
+        Map<String, Place> located = new HashMap<>();
+        for (Place p : more) {
+            if (p.id() != null) located.putIfAbsent(p.id(), p);
+        }
+        Map<String, Place> out = new LinkedHashMap<>();
+        for (Place s : suggestions) {
+            Place full = s.id() == null ? null : located.get(s.id());
+            Place p = full == null ? s
+                    : new Place(s.name(), s.address(), full.city(), full.state(), full.lat(), full.lon(), s.kind(), s.source(), s.id());
+            out.putIfAbsent(dedupeKey(p), p);
+        }
+        for (Place p : more) {
+            out.putIfAbsent(dedupeKey(p), p);
+        }
+        return out.values().stream().limit(n).toList();
+    }
+
+    private static String dedupeKey(Place p) {
+        return p.id() != null ? p.id() : (p.name() + "|" + p.address()).toLowerCase(Locale.ROOT);
+    }
+
+    /** Places around a point, nearest first (Google only; empty without it). */
+    public List<Place> nearby(double lat, double lon, int limit) {
+        GeoUtils.validate(lat, lon);
+        if (!useGoogle() || !props.inIndia(lat, lon)) {
+            return List.of();
+        }
+        try {
+            return google.nearby(lat, lon, 1_500, Math.max(1, Math.min(limit, MAX_RESULTS)));
+        } catch (RuntimeException e) {
+            log.debug("Google nearby search unavailable ({})", e.toString());
+            return List.of();
+        }
+    }
+
     public Place reverse(double lat, double lon) {
         GeoUtils.validate(lat, lon);
         if (!props.inIndia(lat, lon)) {
@@ -104,7 +169,11 @@ public class PlaceService {
                     return p;
                 }
             } catch (RuntimeException e) {
-                log.debug("Google Geocoding unavailable ({}), using OpenStreetMap", e.toString());
+                log.debug("Google Geocoding unavailable ({}), trying Google places at the pin", e.toString());
+            }
+            Place at = closestGooglePlace(lat, lon);
+            if (at != null) {
+                return at;
             }
         }
         String key = String.format(Locale.ROOT, "places:r:%.4f,%.4f", lat, lon);
@@ -123,6 +192,24 @@ public class PlaceService {
             log.debug("Geocoder unavailable ({}), naming the nearest city", e.toString());
         }
         return nearCity(lat, lon);
+    }
+
+    /**
+     * Names a pin after the Google place on it ("Shaniwar Wada", or "Near Shaniwar Wada" up to 150 m away) when
+     * the Geocoding API is not available to the key. The pin itself never moves.
+     */
+    private Place closestGooglePlace(double lat, double lon) {
+        try {
+            List<Place> around = google.nearby(lat, lon, 150, 1);
+            if (around.isEmpty()) return null;
+            Place p = around.get(0);
+            double m = GeoUtils.haversineKm(lat, lon, p.lat(), p.lon()) * 1000;
+            String name = m <= 30 ? p.name() : "Near " + p.name();
+            return new Place(name, p.address(), p.city(), p.state(), lat, lon, p.kind(), "google", null);
+        } catch (RuntimeException e) {
+            log.debug("Google nearby search unavailable ({}), using OpenStreetMap", e.toString());
+            return null;
+        }
     }
 
     /** Coordinates of a Google suggestion the user picked. */

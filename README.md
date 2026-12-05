@@ -145,11 +145,15 @@ GOOGLE_MAPS_API_KEY=AIza...      # Routes API, Places API (New), Geocoding API, 
 ```
 Then routes and fares use Google's **traffic-aware** driving routes, "Where to?" uses **Google Places** autocomplete
 (India only, the picked place's exact coordinates are fetched on selection; typing and picking count as one billed
-session), pins get Google street addresses, and both map styles use **Google map tiles** (satellite with Google's
+session) **plus Google Text Search**, so every matching place Google knows (shops, offices, housing societies,
+temples, streets…) shows up for pickup and drop, up to 20 per search, not just autocomplete's 5. Opening a pickup or
+drop box before typing lists the **Google places around the pickup**, nearest first. Pins get Google street
+addresses (Geocoding API), or, if the key has no Geocoding API, the name of the Google place on the pin ("Near
+Shaniwar Wada"), and both map styles use **Google map tiles** (satellite with Google's
 roads and labels, or the Google roadmap) with Google's attribution. The server key never reaches the browser; the
 tiles use `GOOGLE_MAPS_BROWSER_KEY` if set (restrict it by HTTP referrer), otherwise the same key. Google content is not
 stored (routes are reused for 5 minutes only). If Google refuses the key or is down, each part falls back on its own
-to the open-data providers above (separate `googleRouting` / `googlePlaces` circuit breakers), so nothing breaks.
+to the open-data providers above (separate `googleRouting` / `googlePlaces` / `googleGeocoding` circuit breakers), so nothing breaks.
 Google charges per request beyond its monthly free usage: set budget alerts and per-API quotas in the Cloud console.
 With Docker: `GOOGLE_MAPS_API_KEY=... docker compose up --build`.
 
@@ -329,6 +333,7 @@ GET  :8082/api/v1/pricing/surge?lat=..&lon=..&vehicleType=AUTO
 GET  :8082/api/v1/pricing/zones           # active zones: demand, supply, multiplier
 GET  :8082/api/v1/places?q=pune+junction&lat=..&lon=..   # address search in India, nearest first
 GET  :8082/api/v1/places/details?id=google:..&session=..   # coordinates of a Google suggestion
+GET  :8082/api/v1/places/nearby?lat=..&lon=..              # Google places around a point, nearest first
 GET  :8082/api/v1/places/reverse?lat=..&lon=..        # address at an exact point
 GET  :8082/api/v1/places/cities                       # major Indian cities
 GET  :8082/api/v1/routes?fromLat=..&fromLon=..&toLat=..&toLon=..   # road route: km, minutes, [[lat,lon]...], source road|estimate
