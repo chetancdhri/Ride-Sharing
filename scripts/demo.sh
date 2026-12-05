@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # End-to-end walkthrough of the Safar ride-hailing backend in Bengaluru (fares in ₹).
 # Run it against a running stack (docker compose up, or the services run locally). Requires: curl, jq.
-# If the fleet simulator is running, its drivers compete for these rides too, so the winners may differ.
+# Its test drivers (auto-1, bike-1, ...) are demo drivers, so the stack must run in demo mode:
+#   SIM=1 ./run.sh      or      DEMO_DRIVERS=true docker compose --profile demo up
+# Normally only registered partners can drive. If the fleet simulator runs too, its drivers compete for these rides.
 #
 # Every API needs a login. The script signs in as the operator (ADMIN_PASSWORD, or the one ./run.sh saved in
 # ~/.safar/secrets) to drive the test drivers and book the rush-hour rides, and as a traveller with a
@@ -60,6 +62,11 @@ wait_settled() { # tripId [R|A] -> prints the trip once a driver took it (or mat
   done
   echo "$t"
 }
+
+if [ "$(A -s -o /dev/null -w '%{http_code}' -X PUT "$LOC/api/v1/drivers/auto-1/location" -H 'Content-Type: application/json' \
+      -d "{\"latitude\":12.9765,\"longitude\":77.6075,\"vehicleType\":\"AUTO\"}")" = 403 ]; then
+  echo "This walkthrough uses test drivers, which need demo mode: start with  SIM=1 ./run.sh" >&2; exit 1
+fi
 
 step "Drivers go on duty (GPS pings -> Redis GEO + driver.location events)"
 ping_driver auto-1 12.9765 77.6075 AUTO 4.2 "Ramesh Kumar"   "KA 01 AB 1234"   # ~150 m away, low rating

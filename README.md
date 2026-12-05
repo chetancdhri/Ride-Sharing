@@ -21,10 +21,10 @@ in its terminal; the app opens in a new browser tab.
 - **Backend:** four Spring Boot 3 / Java 21 microservices. They use Redis GEO for driver geo-indexing,
   gRPC and REST for synchronous calls, Kafka for events, and Resilience4j to keep working when a dependency fails.
 - **Frontend:** three separate React + TypeScript portals: the **traveller app** (`/`), the **partner app for drivers**
-  (`/driver/`) and an **admin console** (`/admin/`). A Node fleet simulator stands in for driver phones across India.
+  (`/driver/`) and an **admin console** (`/admin/`). Only **registered partners** drive: people who signed up in the partner app with a verified mobile number. An optional demo mode adds simulated drivers.
 
 ```
-   traveller app (/) · partner app (/driver/) · admin (/admin/) · fleet simulator (sim/fleet.mjs)
+   traveller app (/) · partner app (/driver/) · admin (/admin/) · optional demo fleet (sim/fleet.mjs)
               nginx / Vite route /api/v1/trips, /drivers, /pricing and /svc/<name>/actuator
                            │ REST                                     │ REST (location pings, status)
                            ▼                                          ▼
@@ -97,17 +97,22 @@ Three separate apps built from one Vite multi-page project, sharing only the API
 |---|---|---|
 | **Safar, traveller app** | `/` | "Where to?" **search any address, landmark, station or area in India** (suggestions as you type, nearest first), tap the map, or drag a pin to the exact spot; every pin gets its real address. The header shows your city. Every ride option (Bike, Auto, Mini, Prime Sedan) with its ₹ fare, how many minutes away the nearest driver is, and a *Peak* tag. Pay by UPI or Cash. While searching it animates; once assigned it shows the **OTP**, the driver's name, ★ rating and **number plate**, and the vehicle gliding along the road towards you, with the route still ahead of it and the road distance left. *Use my current location* sets the pickup from the phone's or laptop's GPS. At the end it shows what to pay and asks for a **1–5 star rating**. Sign-in with name and +91 mobile number; ride history follows the number. |
 | **Safar Partner, driver app** | `/driver/` | Mobile-first, dark. Sign up with name, +91 mobile number, vehicle type and registration (e.g. `KA 05 AB 4321`). Go **on duty / off duty**. **GPS ON** uses the phone's live location (sent every 15 m moved or 4 s); with GPS off, tap the map to move, or press *Navigate (demo drive)* and the vehicle drives itself along the road route. The yellow line is the road route to the pickup, then to the drop. A **ride request** pops up with fare, payment, distance to pickup and a 20-second countdown: *Accept* or *Decline*. *Reached pickup* → enter the rider's **OTP** → *Start ride* → *Reached drop* → *End ride* → **"Collect cash ₹123"** or **"Paid via UPI"**. If the rider never turns up, *Rider didn't come* cancels the ride and frees the driver. Today's earnings, rides and the rating riders gave. |
-| **Safar Admin** | `/admin/` | Drivers online per vehicle type, rides in progress, completed rides and gross fares in ₹, peak pricing. Health of all 4 services and live **circuit-breaker** state. A live **map of India** per vehicle type (jump to any city; driver counts per city) with a **peak-pricing heatmap** by geohash zone, a **demand spike** load test, and tables of zones, rides (with ratings and cancel reasons) and drivers. |
+| **Safar Admin** | `/admin/` | Drivers online per vehicle type, rides in progress, completed rides and gross fares in ₹, peak pricing. Health of all 4 services and live **circuit-breaker** state. A live **map of India** per vehicle type (jump to any city; driver counts per city) with a **peak-pricing heatmap** by geohash zone, and tables of zones, rides (with ratings and cancel reasons) and drivers. |
 
-**Fleet simulator** (`frontend/sim/fleet.mjs`). A small Node script that stands in for driver phones: 8 drivers
+**Registered partners only.** The location service accepts locations only from registered partners (ids
+`partner-<mobile>`, created by signing up in the partner app with a login code), and lists and matches only them.
+Demo drivers left over from earlier runs are removed when it starts. To get rides, open `/driver/` (on a phone or in a
+second browser window), sign up and go on duty; a traveller's request then goes to the nearest registered partner.
+
+**Demo mode (optional): fleet simulator** (`frontend/sim/fleet.mjs`), off unless you start with `SIM=1 ./run.sh`
+(or `DEMO_DRIVERS=true docker compose --profile demo up`). A small Node script that stands in for driver phones: 8 drivers
 (3 autos, 2 bikes, 2 Minis, 1 sedan) in each of 10 major cities (Bengaluru, Mumbai, Delhi, Hyderabad, Chennai,
 Kolkata, Pune, Ahmedabad, Jaipur, Lucknow; `SIM_CITIES` to change), with local number plates (MH, DL, TS…). Set a
-pickup anywhere else in India (Shimla, Madurai, a village) and the traveller app asks the simulator to bring six
-drivers near it (`POST /sim/spawn`, demo only; a real deployment has real drivers). Every second it sends each
+`POST /sim/spawn?lat=..&lon=..` brings six drivers near any other place. Every second it sends each
 driver's GPS ping through the public API. Everyone drives **along real roads**: idle drivers cruise nearby, and
 drivers given a ride drive to the pickup, get the OTP from the rider, start the ride, drive to the
 drop and end it, each leg following the road route from `/api/v1/routes`. Time is compressed (`SPEED_KMH`, 300 by
-default) so a ride takes a minute or two. `npm run dev` starts it with the web server; `docker compose` runs it as the `simulator` service. On
+default) so a ride takes a minute or two. `npm run dev` starts it with the web server; with Docker it is the `simulator` service in the `demo` profile. On
 Ctrl-C it takes its drivers off duty. `FLEET="AUTO=3,BIKE=2,CAB=2,SEDAN=1"` sets the fleet per city.
 
 **Anywhere in India, exact points.** Place search and pin addresses use OpenStreetMap data through a
@@ -242,14 +247,14 @@ it can never return a busy or stale driver.
 ./run.sh status     # what is running
 ./run.sh stop       # stop anything left running
 ./run.sh doctor     # diagnostic report: ports, versions, errors
-NO_SIM=1 ./run.sh   # without the simulated drivers
+SIM=1 ./run.sh      # demo mode: add simulated drivers in 10 cities (normally only registered partners)
 SKIP_BUILD=1 ./run.sh   # reuse the jars from the last build
 ```
 It works on macOS (Intel and Apple Silicon) and Linux. It uses Java 21+, Maven, Node 18+ and Redis from your PATH
 if you have them, and otherwise downloads them once into `~/.safar` (no sudo). Kafka always goes there. On a Mac,
 Redis is compiled once from source, which needs Apple's command-line tools: if the script asks, run
 `xcode-select --install` and start it again. It then starts Redis and Kafka (data kept in `~/.safar`), builds the
-services, starts them (logs in `.run/logs/`), and runs the web portals with the driver simulator.
+services, starts them (logs in `.run/logs/`), and runs the web portals.
 It prints the **Admin password**; travellers and partners sign in with any Indian mobile number and the code shown
 on screen. Optional settings (such as a Google Maps key) go in `.env.local`, see `.env.example`.
 
@@ -259,7 +264,8 @@ docker compose up --build
 open http://localhost:3000          # traveller app
 open http://localhost:3000/driver/  # partner (driver) app
 open http://localhost:3000/admin/   # admin console
-ADMIN_PASSWORD=safar-admin ./scripts/demo.sh   # optional API walkthrough, needs curl + jq
+# optional API walkthrough (uses test drivers, so start with DEMO_DRIVERS=true ... --profile demo); needs curl + jq
+ADMIN_PASSWORD=safar-admin ./scripts/demo.sh
 ```
 The Compose file has a local-only default `JWT_SECRET` and Admin password `safar-admin`: export your own
 `JWT_SECRET` (48 random characters) and `ADMIN_PASSWORD` before running it anywhere but your own computer.
@@ -272,7 +278,7 @@ mvn install
 for s in location pricing matching trip; do
   java -jar $s-service/target/$s-service-1.0.0-SNAPSHOT.jar > /tmp/$s.log 2>&1 &
 done
-cd frontend && npm install && npm run dev   # web server + fleet simulator on http://localhost:5173
+cd frontend && npm install && npm run dev:web   # web server on http://localhost:5173 (npm run dev adds the demo fleet)
 ```
 Use two browser windows, or one normal and one private, to be the traveller and the driver at the same time.
 

@@ -34,6 +34,7 @@ services:
     build: { context: ., args: { SERVICE: location-service } }
     ports: ["8081:8081", "9090:9090"]
     environment: &infra
+      DEMO_DRIVERS: ${DEMO_DRIVERS:-false}   # true only for the demo fleet; normally only registered partners
       REDIS_HOST: redis
       KAFKA_BOOTSTRAP: kafka:29092
       # Signs and checks login tokens. The default is for trying it out on your own machine only:
@@ -81,9 +82,10 @@ services:
     ports: ["3000:80"]
     depends_on: [trip-service, location-service, pricing-service, matching-service]
 
-  # Simulated driver phones (21 autos, bikes and cabs around Bengaluru) so the traveller app has supply.
-  # Remove this service, or `docker compose stop simulator`, to drive only with the Partner app.
+  # Demo mode only: simulated drivers around Indian cities. Not started normally (only registered partners drive):
+  #   DEMO_DRIVERS=true docker compose --profile demo up --build
   simulator:
+    profiles: ["demo"]
     image: node:22-alpine
     working_dir: /sim
     volumes: ["./frontend/sim:/sim:ro"]

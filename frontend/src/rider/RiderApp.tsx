@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Marker, Tooltip } from 'react-leaflet';
 import { ApiError, api, type GeoPoint, type NearbyDriver, type PaymentMethod, type Quote, type Trip, type VehicleType } from '../shared/api';
 import { FitTo, MapBase, MapClick } from '../shared/MapBase';
@@ -153,17 +153,10 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
     return () => { alive = false; clearInterval(id); };
   }, [pickup, drop, tripId]);
 
-  const askedFleet = useRef<string>();
   const { data: nearby } = usePoll(async () => {
     if (tripId || !pickup) return {} as Record<VehicleType, NearbyDriver[]>;
     const entries = await Promise.all(VEHICLES.map(async (v) =>
       [v.type, await api.nearby(pickup, 5, v.type, 15).catch(() => [])] as const));
-    // Demo: if nobody drives near this pickup yet, the fleet simulator brings a few drivers here.
-    const key = `${pickup.lat.toFixed(3)},${pickup.lon.toFixed(3)}`;
-    if (entries.every(([, list]) => list.length === 0) && askedFleet.current !== key) {
-      askedFleet.current = key;
-      void api.bringDrivers(pickup);
-    }
     return Object.fromEntries(entries) as Record<VehicleType, NearbyDriver[]>;
   }, 3000, [pickup?.lat, pickup?.lon, tripId]);
 

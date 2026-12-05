@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Safar: one command to run the whole platform locally, no Docker or Homebrew needed.
 #
-#   ./run.sh           install what is missing, start Redis + Kafka + 4 services + web portals + driver simulator
+#   ./run.sh           install what is missing, start Redis + Kafka + 4 services + web portals
 #   ./run.sh stop      stop everything this script started (including Redis and Kafka)
 #   ./run.sh status    show what is running
 #   ./run.sh doctor    collect a diagnostic report (ports, versions, errors) to paste when asking for help
 #
 # Works on macOS (Intel and Apple Silicon) and Linux. Tools it cannot find on your PATH (Java 21, Maven,
 # Node, Redis, Kafka) are downloaded once into ~/.safar (override with SAFAR_HOME). Nothing needs sudo.
-# Options (environment variables): NO_SIM=1 to skip the driver simulator, SKIP_BUILD=1 to reuse built jars.
+# Options (environment variables): SKIP_BUILD=1 to reuse built jars, SIM=1 for demo mode (simulated drivers).
+# Normally only registered partners (signed up in the Partner app) drive; demo drivers are removed at start.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
@@ -468,6 +469,8 @@ echo $$ > "$RUN/run.pid"
 command -v curl >/dev/null || die "curl is required"
 load_env_local
 secrets
+# Demo mode: simulated drivers around Indian cities. Off by default: only registered partners appear.
+if [ "${SIM:-}" = 1 ]; then export DEMO_DRIVERS=true; else export DEMO_DRIVERS="${DEMO_DRIVERS:-false}"; fi
 google_maps
 ensure_java; ensure_maven; ensure_node; ensure_redis; ensure_kafka
 export PATH="$JAVA_HOME/bin:$PATH"
@@ -499,7 +502,8 @@ cat <<EOF
     Traveller app  http://localhost:5173/
     Driver app     http://localhost:5173/driver/
     Admin          http://localhost:5173/admin/   (password: $ADMIN_PASSWORD)
-  Sign in with any Indian mobile number; the login code is shown on screen (demo mode, no SMS).
+  Sign in with any Indian mobile number; the login code is shown on screen (no SMS gateway yet).
+  Drivers: only registered partners. Sign up at /driver/ and go on duty to receive rides.
   Logs: $LOGS   ·   Press Ctrl-C to stop everything.
 
 EOF
@@ -515,8 +519,8 @@ if [ "${PHONE:-}" = 1 ]; then
 EOF
   export PHONE=1
   cd "$ROOT/frontend"
-  if [ "${NO_SIM:-}" = 1 ]; then npx vite; else npm run dev:phone; fi
+  if [ "${SIM:-}" = 1 ]; then npm run dev:phone; else npx vite; fi
   exit $?
 fi
 cd "$ROOT/frontend"
-if [ "${NO_SIM:-}" = 1 ]; then npm run dev:web; else npm run dev; fi
+if [ "${SIM:-}" = 1 ]; then npm run dev; else npm run dev:web; fi

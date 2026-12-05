@@ -22,8 +22,10 @@ import java.util.List;
 public class DriverController {
 
     private final LocationService locationService;
+    private final com.rideshare.location.domain.RegisteredDrivers registered;
 
-    public DriverController(LocationService locationService) {
+    public DriverController(LocationService locationService, com.rideshare.location.domain.RegisteredDrivers registered) {
+        this.registered = registered;
         this.locationService = locationService;
     }
 
@@ -43,6 +45,10 @@ public class DriverController {
     public java.util.Map<String, Object> updateLocation(@PathVariable String driverId,
                                                         @Valid @RequestBody LocationUpdate body) {
         Caller.current().requireDriver(driverId); // a phone can only report its own driver's position
+        if (!registered.allowed(driverId)) {
+            throw new org.springframework.security.access.AccessDeniedException(
+                    "Only registered Safar partners can go online. Sign up in the Partner app.");
+        }
         DriverStatus status = locationService.updateLocation(driverId, body.vehicleType(),
                 body.latitude(), body.longitude(), body.rating(), body.name(), body.vehicleNumber());
         return java.util.Map.of("driverId", driverId, "status", status);

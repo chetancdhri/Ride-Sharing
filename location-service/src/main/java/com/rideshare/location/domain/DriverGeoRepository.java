@@ -310,6 +310,22 @@ public class DriverGeoRepository {
         return stale.size();
     }
 
+    /** Removes a driver completely: profile, heartbeat and every geo index. */
+    public void remove(String driverId) {
+        for (VehicleType type : indexedTypes()) {
+            redis.opsForZSet().remove(geoKey(type), driverId);
+        }
+        redis.opsForZSet().remove(HEARTBEAT_KEY, driverId);
+        redis.opsForSet().remove(ALL_DRIVERS_KEY, driverId);
+        redis.delete(driverKey(driverId));
+    }
+
+    /** Ids of every driver ever registered with a location (includes offline ones). */
+    public Set<String> allIds() {
+        Set<String> ids = redis.opsForSet().members(ALL_DRIVERS_KEY);
+        return ids == null ? Set.of() : ids;
+    }
+
     /** Every real vehicle type (protobuf adds UNSPECIFIED and UNRECOGNIZED, which are never indexed). */
     public static List<VehicleType> indexedTypes() {
         return java.util.Arrays.stream(VehicleType.values())

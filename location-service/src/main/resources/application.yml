@@ -26,6 +26,8 @@ spring:
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
 
 location:
+  # Only registered partners (partner-<mobile>) are shown and matched. true allows demo drivers (fleet simulator).
+  demo-drivers: ${DEMO_DRIVERS:false}
   heartbeat-ttl: 60s
   eviction-interval: PT15S   # ISO-8601: @Scheduled does not parse "15s"
   max-radius-km: 25

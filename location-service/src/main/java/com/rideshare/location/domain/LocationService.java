@@ -8,6 +8,9 @@ import com.rideshare.common.kafka.EventJson;
 import com.rideshare.proto.location.VehicleType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -24,6 +27,34 @@ public class LocationService {
     private final DriverGeoRepository repository;
     private final KafkaTemplate<String, String> kafka;
     private final Clock clock;
+
+    private RegisteredDrivers registered = new RegisteredDrivers(true);
+
+    @Autowired
+    void setRegisteredDrivers(RegisteredDrivers registered) {
+        this.registered = registered;
+    }
+
+    /**
+     * Outside demo mode, demo drivers left in Redis by an earlier run (the fleet simulator's sim-* drivers, test
+     * drivers) are removed at startup, so the apps only ever show registered partners.
+     */
+    @EventListener(ApplicationReadyEvent.class)
+    public void removeDemoDrivers() {
+        if (registered.demoMode()) {
+            return;
+        }
+        int removed = 0;
+        for (String id : repository.allIds()) {
+            if (!registered.allowed(id)) {
+                repository.remove(id);
+                removed++;
+            }
+        }
+        if (removed > 0) {
+            log.info("Removed {} demo drivers: only registered partners are shown (DEMO_DRIVERS=true keeps them)", removed);
+        }
+    }
 
     public LocationService(DriverGeoRepository repository, KafkaTemplate<String, String> kafka, Clock clock) {
         this.repository = repository;
@@ -74,7 +105,7 @@ public class LocationService {
     }
 
     public List<DriverView> findAll() {
-        return repository.findAll();
+        return repository.findAll().stream().filter(d -> registered.allowed(d.driverId())).toList();
     }
 
     public List<NearbyDriver> findNearby(double lat, double lon, double radiusKm, VehicleType type, int limit) {
@@ -83,7 +114,8 @@ public class LocationService {
         if (radiusKm <= 0 || limit <= 0) {
             throw new IllegalArgumentException("radiusKm and limit must be positive");
         }
-        return repository.findNearby(lat, lon, radiusKm, type, limit);
+        return repository.findNearby(lat, lon, radiusKm, type, limit).stream()
+                .filter(d -> registered.allowed(d.driverId())).toList();
     }
 
     @Scheduled(fixedDelayString = "${location.eviction-interval:PT15S}")

@@ -145,9 +145,6 @@ export const api = {
   placeDetails: (id: string, session?: string) => http<Place>(`/api/v1/places/details?${qs({ id, session })}`),
   reverse: (p: GeoPoint) => http<Place>(`/api/v1/places/reverse?${qs({ lat: p.lat, lon: p.lon })}`),
   cities: () => http<City[]>('/api/v1/places/cities'),
-  /** Demo only: asks the fleet simulator to bring a few drivers near a pickup that has none. */
-  bringDrivers: (p: GeoPoint) =>
-    fetch(`/sim/spawn?${qs({ lat: p.lat, lon: p.lon })}`, { method: 'POST' }).then((r) => r.ok).catch(() => false),
   surgeZones: () => http<ZoneStats[]>('/api/v1/pricing/zones'),
 
   requestTrip: (body: { riderId?: string; vehicleType: VehicleType; pickup: GeoPoint; dropoff: GeoPoint; paymentMethod: PaymentMethod }) =>

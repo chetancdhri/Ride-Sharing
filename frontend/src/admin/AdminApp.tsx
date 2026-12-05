@@ -6,7 +6,7 @@ import { FlyTo, MapBase } from '../shared/MapBase';
 import { driverColor, driverIcon } from '../shared/icons';
 import { STATUS, SURGE_MAX, SURGE_RAMP, surgeColor } from '../shared/colors';
 import { DriverStatusPill, Legend, Segmented, TripStatusPill } from '../shared/ui';
-import { INDIA_CENTER, INDIA_ZOOM, fmtMoney, fmtTime, geohashBounds, offset, placeName } from '../shared/geo';
+import { INDIA_CENTER, INDIA_ZOOM, fmtMoney, fmtTime, geohashBounds, placeName } from '../shared/geo';
 import { usePoll } from '../shared/hooks';
 import { MovingMarker, useRoute } from '../shared/route';
 import { VEHICLES, vehicle } from '../shared/vehicles';
@@ -62,9 +62,7 @@ function AdminLogin() {
 function Console() {
   const [type, setType] = useState<VehicleType>('AUTO');
   const { data: cities } = usePoll(() => api.cities(), 600_000);
-  const [spikeAt, setSpikeAt] = useState('Bengaluru');
   const [view, setView] = useState('All India');
-  const [spikeMsg, setSpikeMsg] = useState<string>();
 
   const { data: drivers } = usePoll(() => api.drivers(), 2000);
   const { data: zones } = usePoll(() => api.surgeZones(), 3000);
@@ -90,20 +88,7 @@ function Console() {
   const typeZones = zones?.filter((z) => z.vehicleType === type) ?? [];
   const peak = typeZones.reduce((m, z) => Math.max(m, z.surgeMultiplier), 1);
 
-  const spike = async () => {
-    const center = cities?.find((c) => c.name === spikeAt);
-    if (!center) return;
-    await api.bringDrivers(center); // demo: make sure there are drivers there to dispatch
-    const results = await Promise.allSettled(Array.from({ length: 12 }, (_, i) => api.requestTrip({
-      riderId: `spike-${Date.now().toString(36)}-${i}`,
-      vehicleType: type,
-      paymentMethod: i % 3 === 0 ? 'CASH' : 'UPI',
-      pickup: offset(center, Math.random() * 0.6, Math.random() * 360),
-      dropoff: offset(center, 2 + Math.random() * 3, Math.random() * 360),
-    })));
-    const ok = results.filter((r) => r.status === 'fulfilled').length;
-    setSpikeMsg(`Sent ${ok}/12 ${vehicle(type).name} requests near ${spikeAt}. Peak pricing updates within ~10 s.`);
-  };
+
 
   return (
     <div className="a-app">
@@ -195,17 +180,6 @@ function Console() {
 
           <div className="a-side">
             <div className="a-card">
-              <h2>Load test</h2>
-              <p className="muted small">Fire 12 {vehicle(type).name} requests around one place to watch dispatch and peak pricing react.</p>
-              <div className="row gap">
-                <select className="a-select" value={spikeAt} onChange={(e) => setSpikeAt(e.target.value)}>
-                  {cities?.map((c) => <option key={c.name} value={c.name}>{c.name}, {c.state}</option>)}
-                </select>
-                <button className="a-btn" onClick={spike}>Demand spike ×12</button>
-              </div>
-              {spikeMsg && <p className="muted small">{spikeMsg}</p>}
-            </div>
-            <div className="a-card">
               <h2>Pricing zones · {vehicle(type).name}</h2>
               {!typeZones.length ? <p className="muted small">No activity yet.</p> : (
                 <table className="a-table">
@@ -256,7 +230,7 @@ function Console() {
               <tbody>
                 {liveOfType.slice(0, 12).map((d) => (
                   <tr key={d.driverId}>
-                    <td>{d.name ?? d.driverId}{d.driverId.startsWith('sim-') && <span className="a-sim" title="Driven by the fleet simulator">sim</span>}</td>
+                    <td>{d.name ?? d.driverId}</td>
                     <td className="mono">{d.vehicleNumber ?? '—'}</td>
                     <td className="num">{d.rating.toFixed(1)}</td>
                     <td><DriverStatusPill status={d.status} stale={d.stale} /></td>
