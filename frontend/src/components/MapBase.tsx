@@ -5,6 +5,14 @@ import { MapContainer, TileLayer, useMap, useMapEvents } from 'react-leaflet';
 import type { GeoPoint } from '../api';
 import { CITY_CENTER } from '../geo';
 
+// CARTO basemap. With VITE_CARTO_API_KEY set (frontend/.env.local, never committed) we use the keyed
+// Voyager tiles; without it, the public keyless Positron tiles, so the app still works out of the box.
+// Note: any tile key ends up in the browser bundle and requests; restrict it by domain in the CARTO console.
+const CARTO_KEY = import.meta.env.VITE_CARTO_API_KEY as string | undefined;
+const TILE_URL = CARTO_KEY
+  ? `https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=${encodeURIComponent(CARTO_KEY)}`
+  : 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png';
+
 export function MapBase({ children, center = CITY_CENTER, zoom = 13, className }: {
   children?: ReactNode; center?: GeoPoint; zoom?: number; className?: string;
 }) {
@@ -12,7 +20,7 @@ export function MapBase({ children, center = CITY_CENTER, zoom = 13, className }
     <MapContainer center={[center.lat, center.lon]} zoom={zoom} className={`map ${className ?? ''}`}
                   zoomControl={false} attributionControl>
       <TileLayer
-        url="https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png"
+        url={TILE_URL}
         attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
         subdomains="abcd"
         maxZoom={19}

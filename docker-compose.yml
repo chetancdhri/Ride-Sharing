@@ -63,6 +63,9 @@ services:
     depends_on: *deps
 
   frontend:
-    build: ./frontend
+    build:
+      context: ./frontend
+      args:
+        VITE_CARTO_API_KEY: ${CARTO_API_KEY:-}   # optional: export CARTO_API_KEY=... before docker compose up
     ports: ["3000:80"]
     depends_on: [trip-service, location-service, pricing-service, matching-service]

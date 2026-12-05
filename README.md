@@ -52,7 +52,9 @@ location through the public API, and idle drivers cruise around. On autopilot, a
 pickup, start the trip, drive to the drop-off and complete it, with time compressed so a trip takes about 30s.
 That makes the whole platform observable without any phones. It is on by default, and you can toggle it in the top bar.
 
-Map: Leaflet with CARTO/OpenStreetMap tiles; a plain grid shows if tiles can't load.
+Map: Leaflet with CARTO/OpenStreetMap tiles; a plain grid shows if tiles can't load. To use your own CARTO key
+(Voyager style), put `VITE_CARTO_API_KEY=...` in `frontend/.env.local` (git-ignored; see `.env.example`), or
+`export CARTO_API_KEY=...` before `docker compose up --build`. Without a key the public tiles are used.
 Colour rules: driver and breaker states use reserved status colours, always paired with a glyph and label;
 surge uses a single-hue sequential ramp with a legend.
 
