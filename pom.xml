@@ -61,4 +61,16 @@
             </dependency>
         </dependencies>
     </dependencyManagement>
+
+    <profiles>
+        <!-- ./run.sh builds with -Prun-sh into target-run/ instead of target/. Code editors (VS Code Java, IntelliJ,
+             Eclipse) compile into target/ in the background, possibly with a newer Java; sharing that folder made
+             builds fail at random ("class file has wrong version", "unable to be deleted"). -->
+        <profile>
+            <id>run-sh</id>
+            <build>
+                <directory>${project.basedir}/target-run</directory>
+            </build>
+        </profile>
+    </profiles>
 </project>

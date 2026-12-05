@@ -14,6 +14,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 TOOLS="${SAFAR_HOME:-$HOME/.safar}"
+# Build output of ./run.sh (Maven profile run-sh): separate from target/, which code editors build into.
+OUT=target-run
 RUN="$ROOT/.run"
 LOGS="$RUN/logs"
 SERVICES="location pricing matching trip"
@@ -248,7 +250,7 @@ start_kafka() {
 
 # ---------------------------------------------------------------- app
 build() {
-  local jar="$ROOT/trip-service/target/trip-service-1.0.0-SNAPSHOT.jar"
+  local jar="$ROOT/trip-service/$OUT/trip-service-1.0.0-SNAPSHOT.jar"
   if [ "${SKIP_BUILD:-}" = 1 ] && [ -f "$jar" ]; then return; fi
   if command -v git >/dev/null && [ -d "$ROOT/.git" ] && ! (cd "$ROOT" && git diff --quiet -- pom.xml '*/pom.xml' 2>/dev/null); then
     warn "Your copy of the build files (pom.xml) has local edits. If the build fails, see them with:
@@ -261,23 +263,17 @@ build() {
   # "class file has wrong version 69.0, should be 65.0") is never reused by an incremental build.
   # MAVEN_SKIP_RC: ignore ~/.mavenrc and /etc/mavenrc, which can point Maven at another Java.
   mvn21() { (cd "$ROOT" && MAVEN_SKIP_RC=true MAVEN_OPTS="" MAVEN_ARGS="" JAVA_HOME="$JAVA_HOME" \
-    "$MVN" -q -DskipTests -Djava.version=21 -Dmaven.compiler.release=21 "$@"); }
+    "$MVN" -q -Prun-sh -DskipTests -Djava.version=21 -Dmaven.compiler.release=21 "$@"); }
   # Build folders that belong to another user (e.g. after a build with sudo) can't be cleaned or rewritten.
   local m owner
   for m in common location-service pricing-service matching-service trip-service; do
-    [ -d "$ROOT/$m/target" ] || continue
-    if [ -n "$(find "$ROOT/$m/target" ! -user "$(id -u)" -print -quit 2>/dev/null)" ]; then
-      owner="$(ls -ld "$ROOT/$m/target" | awk '{print $3}')"
-      die "Some build files in $m/target belong to another user ($owner), so they can't be rebuilt. Remove them once:
-   sudo rm -rf \"$ROOT\"/*/target     then ./run.sh again."
+    [ -d "$ROOT/$m/$OUT" ] || continue
+    if [ -n "$(find "$ROOT/$m/$OUT" ! -user "$(id -u)" -print -quit 2>/dev/null)" ]; then
+      owner="$(ls -ld "$ROOT/$m/$OUT" | awk '{print $3}')"
+      die "Some build files in $m/$OUT belong to another user ($owner), so they can't be rebuilt. Remove them once:
+   sudo rm -rf \"$ROOT\"/*/$OUT     then ./run.sh again."
     fi
   done
-  # An editor (VS Code's Java extension, IntelliJ, Eclipse) building the same folders at the same time makes the
-  # build fail at random ("unable to be deleted") and can leave files from its own, newer Java.
-  if pgrep -f 'org.eclipse.jdt.ls|jdt.ls.core|IntelliJ IDEA|idea.app|com.intellij|eclipse.equinox.launcher' >/dev/null 2>&1; then
-    warn "A Java editor (VS Code Java, IntelliJ or Eclipse) is running. If it has this project open it may build
-   the same folders at the same time; if the build fails, quit it and run ./run.sh again."
-  fi
   # Files built earlier by another Java can't be loaded by Java 21: start from scratch if any are found.
   if [ -n "$(stale_classes)" ]; then
     warn "Old build output from another Java version found; rebuilding from scratch"
@@ -289,7 +285,7 @@ build() {
     mvn21 clean install
   } || die "Maven build failed.
    If it says \"unable to be deleted\": another program is building this folder at the same time, usually
-   an editor with the project open (VS Code, IntelliJ). Quit it, then:  rm -rf */target  and  ./run.sh
+   an editor building at the same time. Run:  rm -rf */target-run  and  ./run.sh
    If it says \"release version NN not supported\", your copy asks for a newer Java than 21: run
    git diff -- pom.xml '*/pom.xml'   and   git checkout -- pom.xml '*/pom.xml'   then ./run.sh again."
   local bad; bad="$(stale_classes)"
@@ -304,7 +300,7 @@ build() {
 stale_classes() {
   local m f v
   for m in common location-service pricing-service matching-service trip-service; do
-    f="$(find "$ROOT/$m/target/classes" -name '*.class' -print -quit 2>/dev/null)"
+    f="$(find "$ROOT/$m/$OUT/classes" -name '*.class' -print -quit 2>/dev/null)"
     [ -n "$f" ] || continue
     v="$(od -An -tu1 -j7 -N1 "$f" 2>/dev/null | tr -d ' ')"
     if [ -n "$v" ] && [ "$v" != 65 ]; then echo "$m: class version $v"; return; fi
@@ -318,7 +314,7 @@ start_services() {
     free_port "$(port_of "$s")" "service-1\\.0\\.0-SNAPSHOT\\.jar" "$s-service"
   done
   for s in $SERVICES; do
-    "$JAVA_HOME/bin/java" -Xmx384m -jar "$ROOT/$s-service/target/$s-service-1.0.0-SNAPSHOT.jar" \
+    "$JAVA_HOME/bin/java" -Xmx384m -jar "$ROOT/$s-service/$OUT/$s-service-1.0.0-SNAPSHOT.jar" \
       > "$LOGS/$s-service.log" 2>&1 &
     echo $! > "$RUN/$s.pid"
   done
