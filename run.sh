@@ -246,8 +246,16 @@ start_kafka() {
 build() {
   local jar="$ROOT/trip-service/target/trip-service-1.0.0-SNAPSHOT.jar"
   if [ "${SKIP_BUILD:-}" = 1 ] && [ -f "$jar" ]; then return; fi
+  if command -v git >/dev/null && [ -d "$ROOT/.git" ] && ! (cd "$ROOT" && git diff --quiet -- pom.xml '*/pom.xml' 2>/dev/null); then
+    warn "Your copy of the build files (pom.xml) has local edits. If the build fails, see them with:
+   git diff -- pom.xml '*/pom.xml'     and undo them with:   git checkout -- pom.xml '*/pom.xml'"
+  fi
   say "Building the services (first time downloads dependencies, a few minutes)"
-  (cd "$ROOT" && "$MVN" -q -DskipTests install) || die "Maven build failed"
+  # Always compile for Java 21, the version this project targets and run.sh installs, even if a local edit,
+  # MAVEN_OPTS or another tool asks for a newer one (that fails with "release version NN not supported").
+  (cd "$ROOT" && "$MVN" -q -DskipTests -Djava.version=21 -Dmaven.compiler.release=21 install) || die "Maven build failed.
+   If it says \"release version NN not supported\", your copy asks for a newer Java than 21: run
+   git diff -- pom.xml '*/pom.xml'   and   git checkout -- pom.xml '*/pom.xml'   then ./run.sh again."
   ok "Services built"
 }
 
