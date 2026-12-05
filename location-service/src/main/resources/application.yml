@@ -37,3 +37,9 @@ management:
     web:
       exposure:
         include: health,info,metrics
+
+# Login tokens: the same JWT_SECRET on every service (run.sh generates one; never commit it).
+security:
+  jwt:
+    secret: ${JWT_SECRET:}
+    issuer: safar

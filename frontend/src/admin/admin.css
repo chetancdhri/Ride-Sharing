@@ -41,3 +41,5 @@ body { background: var(--a-bg); color: var(--a-ink); }
 .segmented button.on { background: #111; color: #fff; }
 @media (max-width: 1000px) { .a-tiles, .a-services { grid-template-columns: repeat(2, 1fr); } .a-grid, .a-tables { grid-template-columns: 1fr; } }
 .a-view { font: inherit; font-weight: 700; padding: 2px 6px; }
+.a-login { max-width: 380px; margin: 60px auto; display: grid; gap: 12px; }
+.a-input { padding: 10px 12px; border: 1px solid #d5d8de; border-radius: 8px; font: inherit; }

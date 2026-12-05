@@ -10,10 +10,14 @@
 //   take the OTP from the rider, drive to the drop and end the ride, all through the public APIs.
 // Time is compressed (SPEED_KMH, 300 by default) so a ride takes a minute or two to watch.
 //
-//   node sim/fleet.mjs          (TRIP_URL / LOCATION_URL / PRICING_URL override the service addresses)
+//   JWT_SECRET=... node sim/fleet.mjs   (TRIP_URL / LOCATION_URL / PRICING_URL override the service addresses)
+//
+// The services require a login token. The simulator signs its own short-lived SIMULATOR token with the platform's
+// JWT_SECRET (the same one the services use): it may drive only its own sim-* drivers.
 //   SIM_CITIES="Pune,Kochi" FLEET="AUTO=4,BIKE=3,CAB=2,SEDAN=1" node sim/fleet.mjs
 
 import http from 'node:http';
+import { createHmac, randomUUID } from 'node:crypto';
 
 const TRIP = process.env.TRIP_URL ?? 'http://localhost:8080';
 const LOCATION = process.env.LOCATION_URL ?? 'http://localhost:8081';
@@ -177,10 +181,31 @@ function cruise(d) {
 }
 
 // ---- http
+const JWT_SECRET = process.env.JWT_SECRET ?? '';
+if (Buffer.byteLength(JWT_SECRET) < 32) {
+  console.error('JWT_SECRET must be set (at least 32 characters, the same value the services use).');
+  process.exit(1);
+}
+const b64url = (v) => Buffer.from(typeof v === 'string' ? v : JSON.stringify(v)).toString('base64url');
+let token = null;
+
+/** An HS256 SIMULATOR token, renewed a few minutes before it expires. */
+function bearer() {
+  const now = Math.floor(Date.now() / 1000);
+  if (!token || token.exp - now < 300) {
+    const exp = now + 3600;
+    const head = `${b64url({ alg: 'HS256', typ: 'JWT' })}.${b64url({
+      iss: process.env.JWT_ISSUER ?? 'safar', sub: 'simulator', roles: ['SIMULATOR'], jti: randomUUID(), iat: now, exp,
+    })}`;
+    token = { value: `Bearer ${head}.${createHmac('sha256', JWT_SECRET).update(head).digest('base64url')}`, exp };
+  }
+  return token.value;
+}
+
 async function call(method, url, body) {
   const res = await fetch(url, {
     method,
-    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    headers: { Authorization: bearer(), ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(4000),
   });

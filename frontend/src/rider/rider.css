@@ -118,3 +118,4 @@ body { background: var(--bg); color: var(--ink); }
 .r-stop .ps-input { font-size: 14px; }
 .r-stop-body { position: relative; }
 .ps-extra .r-locate { margin: 0; }
+.r-link-btn { background: none; border: 0; color: var(--muted, #8a8f98); text-decoration: underline; cursor: pointer; font: inherit; padding: 6px 0; }

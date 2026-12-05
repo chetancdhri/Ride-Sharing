@@ -2,10 +2,21 @@ import { useEffect, useRef, useState } from 'react';
 import { api, type GeoPoint, type Place } from './api';
 import { placeName } from './geo';
 
-// Address search and pin addresses for anywhere in India (OpenStreetMap data via pricing-service).
+// Address search and pin addresses for anywhere in India (Google Maps or OpenStreetMap, via pricing-service).
 
 export const toPoint = (p: Place): GeoPoint =>
-  ({ lat: p.lat, lon: p.lon, label: p.name, address: p.address, city: p.city });
+  ({ lat: p.lat!, lon: p.lon!, label: p.name, address: p.address, city: p.city });
+
+/** The exact location of a suggestion: Google suggestions are looked up when picked. */
+async function locate(p: Place, session: string): Promise<GeoPoint> {
+  if (p.lat != null && p.lon != null) return toPoint(p);
+  if (!p.id) throw new Error('That place has no location');
+  const d = await api.placeDetails(p.id, session);
+  return { ...toPoint(d), label: p.name || d.name };
+}
+
+const newSession = () =>
+  (crypto.randomUUID?.() ?? `${Date.now().toString(16)}-${Math.random().toString(16).slice(2)}`);
 
 const reverseCache = new Map<string, Promise<GeoPoint>>();
 
@@ -58,6 +69,8 @@ export function PlaceSearch({ value, placeholder, near, onPick, onFocus, classNa
   const [error, setError] = useState<string>();
   const [hi, setHi] = useState(0);
   const seq = useRef(0);
+  // One search session per use of the box (typing + the pick), which Google bills as a single search.
+  const session = useRef(newSession());
 
   useEffect(() => {
     const q = text.trim();
@@ -65,7 +78,7 @@ export function PlaceSearch({ value, placeholder, near, onPick, onFocus, classNa
     const id = ++seq.current;
     setBusy(true);
     const t = setTimeout(() => {
-      api.searchPlaces(q, near)
+      api.searchPlaces(q, near, 6, session.current)
         .then((r) => { if (seq.current === id) { setResults(r); setError(r.length ? undefined : 'No matching place in India'); setHi(0); } })
         .catch((e) => { if (seq.current === id) setError(e instanceof Error ? e.message : String(e)); })
         .finally(() => { if (seq.current === id) setBusy(false); });
@@ -74,10 +87,13 @@ export function PlaceSearch({ value, placeholder, near, onPick, onFocus, classNa
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [text, open]);
 
+  const [picking, setPicking] = useState(false);
   const pick = (p: Place) => {
-    onPick(toPoint(p));
-    setOpen(false);
-    setText('');
+    setPicking(true);
+    locate(p, session.current)
+      .then((point) => { onPick(point); setOpen(false); setText(''); session.current = newSession(); })
+      .catch((e) => { setOpen(true); setError(e instanceof Error ? e.message : String(e)); })
+      .finally(() => setPicking(false));
   };
 
   return (
@@ -100,14 +116,19 @@ export function PlaceSearch({ value, placeholder, near, onPick, onFocus, classNa
         <ul className="ps-list" onMouseDown={(e) => e.preventDefault()}>
           {extra && <li className="ps-extra">{extra}</li>}
           {busy && !results.length && text.trim().length >= 2 && <li className="ps-note">Searching…</li>}
+          {picking && <li className="ps-note">Finding the exact spot…</li>}
           {!busy && error && <li className="ps-note">{error}</li>}
           {results.map((p, i) => (
-            <li key={`${p.lat},${p.lon},${p.name}`} className={i === hi ? 'on' : ''} onMouseEnter={() => setHi(i)}
+            <li key={p.id ?? `${p.lat},${p.lon},${p.name}`} className={i === hi ? 'on' : ''} onMouseEnter={() => setHi(i)}
                 onClick={() => pick(p)}>
               <span className="ps-icon">{iconFor(p.kind)}</span>
               <span className="ps-text"><b>{p.name}</b><small>{p.address}</small></span>
             </li>
           ))}
+            {results.some((p) => p.source === 'google') && (
+            <li className="ps-note ps-google"><img src="https://maps.gstatic.com/mapfiles/api-3/images/powered-by-google-on-white3_hdpi.png"
+              alt="Powered by Google" height={14} /></li>
+          )}
         </ul>
       )}
     </div>

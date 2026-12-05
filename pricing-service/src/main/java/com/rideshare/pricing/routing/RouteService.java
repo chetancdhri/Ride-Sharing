@@ -2,6 +2,8 @@ package com.rideshare.pricing.routing;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rideshare.common.geo.GeoUtils;
+import com.rideshare.pricing.google.GoogleMapsProperties;
+import com.rideshare.pricing.google.GoogleRoutesClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -15,6 +17,8 @@ import java.util.Locale;
  * so map refreshes, every fare option and every service replica share one routing-engine call.
  * If the engine is unreachable the route is estimated (straight line x road factor) and not cached,
  * so real routes return as soon as the engine is back.
+ * With a Google Maps key, Google's traffic-aware route comes first (cached only briefly: traffic changes),
+ * then OSRM, then the estimate.
  */
 @Service
 public class RouteService {
@@ -23,13 +27,23 @@ public class RouteService {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private final OsrmClient osrm;
+    private final GoogleRoutesClient google;
+    private final GoogleMapsProperties googleProps;
     private final StringRedisTemplate redis;
     private final RoutingProperties props;
 
-    public RouteService(OsrmClient osrm, StringRedisTemplate redis, RoutingProperties props) {
+    @org.springframework.beans.factory.annotation.Autowired
+    public RouteService(OsrmClient osrm, GoogleRoutesClient google, GoogleMapsProperties googleProps,
+                        StringRedisTemplate redis, RoutingProperties props) {
         this.osrm = osrm;
+        this.google = google;
+        this.googleProps = googleProps;
         this.redis = redis;
         this.props = props;
+    }
+
+    public RouteService(OsrmClient osrm, StringRedisTemplate redis, RoutingProperties props) {
+        this(osrm, null, null, redis, props);
     }
 
     public Route route(double fromLat, double fromLon, double toLat, double toLon) {
@@ -40,9 +54,18 @@ public class RouteService {
         if (cached != null) {
             return cached;
         }
+        if (google != null && google.enabled()) {
+            try {
+                Route road = google.route(fromLat, fromLon, toLat, toLon);
+                writeCache(key, road, googleProps.routeCacheTtl());
+                return road;
+            } catch (RuntimeException e) {
+                log.debug("Google Routes unavailable ({}), using OSRM", e.toString());
+            }
+        }
         try {
             Route road = osrm.route(fromLat, fromLon, toLat, toLon);
-            writeCache(key, road);
+            writeCache(key, road, props.cacheTtl());
             return road;
         } catch (RuntimeException e) {
             log.debug("Routing engine unavailable ({}), estimating route", e.toString());
@@ -70,10 +93,10 @@ public class RouteService {
         }
     }
 
-    private void writeCache(String key, Route route) {
+    private void writeCache(String key, Route route, java.time.Duration ttl) {
         try {
             redis.opsForValue().set(key, JSON.writeValueAsString(
-                    new CachedRoute(route.distanceKm(), route.durationMinutes(), route.points())), props.cacheTtl());
+                    new CachedRoute(route.distanceKm(), route.durationMinutes(), route.points())), ttl);
         } catch (Exception e) {
             log.debug("Could not cache route: {}", e.toString());
         }

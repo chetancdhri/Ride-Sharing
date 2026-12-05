@@ -36,6 +36,9 @@ services:
     environment: &infra
       REDIS_HOST: redis
       KAFKA_BOOTSTRAP: kafka:29092
+      # Signs and checks login tokens. The default is for trying it out on your own machine only:
+      # export JWT_SECRET=<48 random characters> before `docker compose up` anywhere else.
+      JWT_SECRET: ${JWT_SECRET:-safar-local-only-jwt-secret-change-me-0123456789}
     depends_on: &deps
       redis: { condition: service_healthy }
       kafka: { condition: service_healthy }
@@ -47,6 +50,7 @@ services:
       <<: *infra
       ROUTING_URL: ${ROUTING_URL:-https://router.project-osrm.org}
       GEOCODER_URL: ${GEOCODER_URL:-https://photon.komoot.io}
+      GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}   # optional: Google routes, search and addresses
     depends_on: *deps
 
   matching-service:
@@ -63,6 +67,8 @@ services:
     environment:
       <<: *infra
       PRICING_URL: http://pricing-service:8082
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-safar-admin}      # Admin console; set your own outside a local demo
+      AUTH_DEV_OTP: ${AUTH_DEV_OTP:-true}                  # login codes shown on screen (no SMS gateway yet)
     depends_on: *deps
 
   frontend:
@@ -70,6 +76,8 @@ services:
       context: ./frontend
       args:
         VITE_CARTO_API_KEY: ${CARTO_API_KEY:-}   # optional: export CARTO_API_KEY=... before docker compose up
+        # optional Google map tiles (a browser key restricted to your site; falls back to GOOGLE_MAPS_API_KEY)
+        VITE_GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_BROWSER_KEY:-${GOOGLE_MAPS_API_KEY:-}}
     ports: ["3000:80"]
     depends_on: [trip-service, location-service, pricing-service, matching-service]
 
@@ -84,4 +92,5 @@ services:
       TRIP_URL: http://trip-service:8080
       LOCATION_URL: http://location-service:8081
       PRICING_URL: http://pricing-service:8082
+      JWT_SECRET: ${JWT_SECRET:-safar-local-only-jwt-secret-change-me-0123456789}
     depends_on: [trip-service, location-service, pricing-service]

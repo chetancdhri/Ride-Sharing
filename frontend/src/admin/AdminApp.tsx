@@ -1,6 +1,7 @@
 import { useState } from 'react';
+import { saveSession, signOut, useSession } from '../shared/auth';
 import { Polyline, Rectangle, Tooltip } from 'react-leaflet';
-import { api, type BreakerState, type GeoPoint, type ServiceName, type VehicleType } from '../shared/api';
+import { api, auth, type BreakerState, type GeoPoint, type ServiceName, type VehicleType } from '../shared/api';
 import { FlyTo, MapBase } from '../shared/MapBase';
 import { driverColor, driverIcon } from '../shared/icons';
 import { STATUS, SURGE_MAX, SURGE_RAMP, surgeColor } from '../shared/colors';
@@ -18,6 +19,46 @@ const SERVICES: { name: ServiceName; label: string; breaker?: string; role: stri
 ];
 
 export default function AdminApp() {
+  const session = useSession();
+  return session?.roles.includes('ADMIN') ? <Console /> : <AdminLogin />;
+}
+
+function AdminLogin() {
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(undefined);
+    try {
+      saveSession(await auth.admin(password));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="a-app">
+      <header className="a-top">
+        <div className="a-brand"><span className="a-logo">S</span>Safar <b>Admin</b></div>
+      </header>
+      <main className="a-main">
+        <form className="a-card a-login" onSubmit={submit}>
+          <h2>Operations sign-in</h2>
+          <p className="muted small">./run.sh prints the admin password when it starts (also saved in ~/.safar/secrets).</p>
+          <input className="a-input" type="password" autoFocus autoComplete="current-password" value={password}
+                 placeholder="Admin password" onChange={(e) => setPassword(e.target.value)} />
+          {error && <p className="error">{error}</p>}
+          <button className="a-btn" disabled={busy || !password}>{busy ? 'Signing in…' : 'Sign in'}</button>
+        </form>
+      </main>
+    </div>
+  );
+}
+
+function Console() {
   const [type, setType] = useState<VehicleType>('AUTO');
   const { data: cities } = usePoll(() => api.cities(), 600_000);
   const [spikeAt, setSpikeAt] = useState('Bengaluru');
@@ -70,6 +111,7 @@ export default function AdminApp() {
         <nav>
           <a href="/" target="_blank" rel="noreferrer">Traveller app ↗</a>
           <a href="/driver/" target="_blank" rel="noreferrer">Partner app ↗</a>
+          <a href="#" onClick={(e) => { e.preventDefault(); signOut(); }}>Sign out</a>
         </nav>
       </header>
 

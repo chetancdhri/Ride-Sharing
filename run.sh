@@ -293,29 +293,90 @@ show_errors() { # log file: the lines that explain a failure, not 200 lines of s
   echo "----"
 }
 
+# Login secrets, made once and kept in $TOOLS/secrets (only readable by you, never in the repository):
+#   JWT_SECRET      signs login tokens; every service checks tokens with it
+#   ADMIN_PASSWORD  for the Admin console
+# Values already in the environment (or in .env.local) win.
+secrets() {
+  local file="$TOOLS/secrets"
+  mkdir -p "$TOOLS"
+  if [ ! -f "$file" ]; then
+    ( umask 077
+      printf 'JWT_SECRET=%s\nADMIN_PASSWORD=%s\n' \
+        "$(rand_chars 'A-Za-z0-9' 48)" \
+        "$(rand_chars 'a-km-z2-9' 12)" > "$file" )
+  fi
+  chmod 600 "$file"
+  local jwt admin
+  jwt="$(sed -n 's/^JWT_SECRET=//p' "$file")"; admin="$(sed -n 's/^ADMIN_PASSWORD=//p' "$file")"
+  export JWT_SECRET="${JWT_SECRET:-$jwt}" ADMIN_PASSWORD="${ADMIN_PASSWORD:-$admin}"
+  # No SMS gateway locally: login codes are shown in the app. Set AUTH_DEV_OTP=false once SMS is wired up.
+  export AUTH_DEV_OTP="${AUTH_DEV_OTP:-true}"
+}
+
+# Optional settings in .env.local at the top of the project (ignored by git), e.g. GOOGLE_MAPS_API_KEY=...
+load_env_local() {
+  [ -f "$ROOT/.env.local" ] || return 0
+  set -a; . "$ROOT/.env.local"; set +a
+  ok "Loaded settings from .env.local"
+}
+
+# Google Maps (optional): GOOGLE_MAPS_API_KEY for the services (routes, search, addresses) and
+# GOOGLE_MAPS_BROWSER_KEY for the map tiles in the browser. One key may be used for both on your own computer.
+google_maps() {
+  if [ -n "${GOOGLE_MAPS_API_KEY:-}" ]; then
+    export VITE_GOOGLE_MAPS_API_KEY="${VITE_GOOGLE_MAPS_API_KEY:-${GOOGLE_MAPS_BROWSER_KEY:-$GOOGLE_MAPS_API_KEY}}"
+    ok "Google Maps key found: Google routes with live traffic, place search, addresses and map tiles"
+  elif [ -n "${GOOGLE_MAPS_BROWSER_KEY:-}" ]; then
+    export VITE_GOOGLE_MAPS_API_KEY="${VITE_GOOGLE_MAPS_API_KEY:-$GOOGLE_MAPS_BROWSER_KEY}"
+    ok "Google map tiles on (set GOOGLE_MAPS_API_KEY too for Google routes and search)"
+  fi
+}
+
+# N random characters from a set. Its own subshell without pipefail: head closing the pipe early is normal,
+# but tr then gets SIGPIPE, which would otherwise abort the script (exit code 141).
+rand_chars() { (set +o pipefail; LC_ALL=C tr -dc "$1" </dev/urandom | head -c "$2"); }
+
+# A field from a flat JSON answer (enough for the smoke test; no jq needed).
+json_field() { sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p"; }
+
 # End-to-end check through the same APIs the apps use. A failure here prints the server's own answer,
 # which says exactly what is wrong.
 smoke_test() {
   say "Checking the backend"
-  local out
-  out="$(curl -s -w ' HTTP%{http_code}' "http://127.0.0.1:8082/api/v1/pricing/quote?pickupLat=12.9755&pickupLon=77.6068&dropoffLat=12.9352&dropoffLon=77.6245&vehicleType=AUTO")"
-  case "$out" in *'"currency":"INR"'*HTTP200) ;; *) die "Fare quote failed: $out" ;; esac
-  out="$(curl -s -w ' HTTP%{http_code}' "http://127.0.0.1:8081/api/v1/drivers/nearby?lat=12.9755&lon=77.6068&radiusKm=5&vehicleType=AUTO")"
-  case "$out" in *HTTP200) ;; *) die "Driver search failed: $out" ;; esac
+  local out token phone code auth
   out="$(curl -s -w ' HTTP%{http_code}' "http://127.0.0.1:8080/api/v1/trips?limit=1")"
+  case "$out" in *HTTP401) ;; *) die "Trip service answered without a login (expected 401): $out" ;; esac
+  # Sign in the way the traveller app does: mobile number -> code -> token (a fresh test number each time).
+  phone="9$(rand_chars '0-9' 9)"
+  out="$(curl -s -H 'Content-Type: application/json' -d "{\"phone\":\"$phone\",\"role\":\"RIDER\"}" http://127.0.0.1:8080/api/v1/auth/otp)"
+  code="$(printf '%s' "$out" | json_field devOtp)"
+  [ -n "$code" ] || die "Login code request failed: $out"
+  out="$(curl -s -H 'Content-Type: application/json' -d "{\"phone\":\"$phone\",\"role\":\"RIDER\",\"otp\":\"$code\",\"name\":\"Smoke Test\"}" http://127.0.0.1:8080/api/v1/auth/verify)"
+  token="$(printf '%s' "$out" | json_field token)"
+  [ -n "$token" ] || die "Login failed: $out"
+  auth="Authorization: Bearer $token"
+  out="$(curl -s -H "$auth" -w ' HTTP%{http_code}' "http://127.0.0.1:8082/api/v1/pricing/quote?pickupLat=12.9755&pickupLon=77.6068&dropoffLat=12.9352&dropoffLon=77.6245&vehicleType=AUTO")"
+  case "$out" in *'"currency":"INR"'*HTTP200) ;; *) die "Fare quote failed: $out" ;; esac
+  out="$(curl -s -H "$auth" -w ' HTTP%{http_code}' "http://127.0.0.1:8081/api/v1/drivers/nearby?lat=12.9755&lon=77.6068&radiusKm=5&vehicleType=AUTO")"
+  case "$out" in *HTTP200) ;; *) die "Driver search failed: $out" ;; esac
+  out="$(curl -s -H "$auth" -w ' HTTP%{http_code}' "http://127.0.0.1:8080/api/v1/trips?riderId=rider-$phone&limit=1")"
   case "$out" in *HTTP200) ;; *) die "Trip service failed: $out" ;; esac
-  ok "Backend check passed (fares in ₹, drivers, trips)"
+  out="$(curl -s -w ' HTTP%{http_code}' -H 'Content-Type: application/json' -d "{\"password\":\"$ADMIN_PASSWORD\"}" http://127.0.0.1:8080/api/v1/auth/admin)"
+  case "$out" in *HTTP200) ;; *) die "Admin login failed: $out" ;; esac
+  ok "Backend check passed (login, fares in ₹, drivers, trips; requests without a login are refused)"
   # Road routes come from an OSRM server on the internet (ROUTING_URL); without it maps fall back to straight lines.
   # A fresh end point each time, so the answer is not served from the route cache.
-  out="$(curl -s --max-time 8 "http://127.0.0.1:8082/api/v1/routes?fromLat=12.9755&fromLon=77.6068&toLat=12.93$(date +%S)&toLon=77.6245")"
+  out="$(curl -s -H "$auth" --max-time 8 "http://127.0.0.1:8082/api/v1/routes?fromLat=12.9755&fromLon=77.6068&toLat=12.93$(date +%S)&toLon=77.6245")"
   case "$out" in
-    *'"source":"road"'*) ok "Road routing works (maps follow real streets)" ;;
+    *'"source":"road"'*) ok "Road routing works (maps follow real streets${GOOGLE_MAPS_API_KEY:+, Google traffic-aware})" ;;
     *) warn "Road routing server not reachable (${ROUTING_URL:-https://router.project-osrm.org}): maps show straight
    estimated routes and fares use estimated distance. Check your internet connection, or set ROUTING_URL." ;;
   esac
   # Address search (any place in India) comes from a Photon geocoder on the internet (GEOCODER_URL).
-  out="$(curl -s --max-time 8 "http://127.0.0.1:8082/api/v1/places?q=pune&limit=1")"
+  out="$(curl -s -H "$auth" --max-time 8 "http://127.0.0.1:8082/api/v1/places?q=pune&limit=1")"
   case "$out" in
+    *'"source":"google"'*) ok "Address search works (Google Maps, any place in India)" ;;
     *'"source":"osm"'*) ok "Address search works (any place in India)" ;;
     *) warn "Place search server not reachable (${GEOCODER_URL:-https://photon.komoot.io}): search finds major
    cities only and map pins are named after the nearest city. Check your internet connection, or set GEOCODER_URL." ;;
@@ -405,6 +466,9 @@ fi
 echo $$ > "$RUN/run.pid"
 
 command -v curl >/dev/null || die "curl is required"
+load_env_local
+secrets
+google_maps
 ensure_java; ensure_maven; ensure_node; ensure_redis; ensure_kafka
 export PATH="$JAVA_HOME/bin:$PATH"
 ok "Java $(java_major "$JAVA_HOME/bin/java"), Node $(node -v), Redis $("$REDIS_SERVER" --version | awk '{print $3}' | tr -d v=), $(basename "$KAFKA_DIR")"
@@ -434,7 +498,8 @@ cat <<EOF
   Safar is running. Open in your browser:
     Traveller app  http://localhost:5173/
     Driver app     http://localhost:5173/driver/
-    Admin          http://localhost:5173/admin/
+    Admin          http://localhost:5173/admin/   (password: $ADMIN_PASSWORD)
+  Sign in with any Indian mobile number; the login code is shown on screen (demo mode, no SMS).
   Logs: $LOGS   ·   Press Ctrl-C to stop everything.
 
 EOF

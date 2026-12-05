@@ -1,6 +1,7 @@
 package com.rideshare.location.web;
 
 import com.rideshare.common.events.DriverStatus;
+import com.rideshare.common.security.Caller;
 import com.rideshare.location.domain.LocationService;
 import com.rideshare.location.domain.NearbyDriver;
 import com.rideshare.proto.location.VehicleType;
@@ -41,6 +42,7 @@ public class DriverController {
     @PutMapping("/{driverId}/location")
     public java.util.Map<String, Object> updateLocation(@PathVariable String driverId,
                                                         @Valid @RequestBody LocationUpdate body) {
+        Caller.current().requireDriver(driverId); // a phone can only report its own driver's position
         DriverStatus status = locationService.updateLocation(driverId, body.vehicleType(),
                 body.latitude(), body.longitude(), body.rating(), body.name(), body.vehicleNumber());
         return java.util.Map.of("driverId", driverId, "status", status);
@@ -48,6 +50,7 @@ public class DriverController {
 
     @PutMapping("/{driverId}/status")
     public ResponseEntity<Void> updateStatus(@PathVariable String driverId, @Valid @RequestBody StatusUpdate body) {
+        Caller.current().requireDriver(driverId);
         return locationService.setStatus(driverId, body.status())
                 ? ResponseEntity.noContent().build()
                 : ResponseEntity.notFound().build();

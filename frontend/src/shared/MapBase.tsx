@@ -5,6 +5,7 @@ import { MapContainer, TileLayer, useMap, useMapEvents } from 'react-leaflet';
 import type { GeoPoint } from './api';
 import { INDIA_CENTER, INDIA_ZOOM } from './geo';
 import { useLocalStorage } from './hooks';
+import { GOOGLE_KEY, GoogleTiles, useGoogleSession } from './googleTiles';
 
 // CARTO Voyager basemap (OpenStreetMap data): street names, house-level detail and landmarks across India,
 // at retina resolution. With VITE_CARTO_API_KEY (frontend/.env.local, never committed) the keyed endpoint is
@@ -25,6 +26,9 @@ const ROADS_URL = `${ESRI}/Reference/World_Transportation/MapServer/tile/{z}/{y}
 const LABELS_URL = `${ESRI}/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}`;
 const ESRI_ATTRIBUTION = 'Imagery &copy; <a href="https://www.esri.com">Esri</a>, Maxar, Earthstar Geographics, and the GIS User Community';
 
+// With VITE_GOOGLE_MAPS_API_KEY (in .env.local, never committed) both styles come from Google Maps instead,
+// falling back to the maps above if Google refuses the key.
+
 export type MapStyle = 'satellite' | 'streets';
 
 /** Satellite or street map, remembered per browser; satellite by default. */
@@ -36,11 +40,15 @@ export function MapBase({ children, center = INDIA_CENTER, zoom = INDIA_ZOOM, cl
   children?: ReactNode; center?: GeoPoint; zoom?: number; className?: string;
 }) {
   const [style, setStyle] = useMapStyle();
+  const google = useGoogleSession(style === 'satellite' ? 'satellite' : 'roadmap');
+  const useGoogle = GOOGLE_KEY && google !== 'failed';
   return (
     <MapContainer center={[center.lat, center.lon]} zoom={zoom} className={`map map-${style} ${className ?? ''}`}
                   zoomControl={false} attributionControl maxZoom={21} minZoom={4}
                   maxBounds={[[2, 60], [40, 105]]} maxBoundsViscosity={0.8}>
-      {style === 'satellite' ? (
+      {useGoogle ? (
+        google !== 'loading' && <GoogleTiles kind={style === 'satellite' ? 'satellite' : 'roadmap'} session={google} />
+      ) : style === 'satellite' ? (
         <>
           {/* Imagery is native to zoom 19 almost everywhere in India; closer zooms enlarge it. */}
           <TileLayer key="sat" url={SATELLITE_URL} attribution={ESRI_ATTRIBUTION} maxNativeZoom={19} maxZoom={21} />

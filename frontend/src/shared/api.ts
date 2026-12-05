@@ -1,4 +1,6 @@
 // Typed client for the four services. Paths are relative: the dev server / nginx routes each prefix.
+// Every call carries the signed-in person's login token; a 401 means it expired or was revoked, so sign out.
+import { getSession, signOut, type Session } from './auth';
 
 export type VehicleType = 'BIKE' | 'AUTO' | 'CAB' | 'SEDAN';
 export type PaymentMethod = 'CASH' | 'UPI';
@@ -9,10 +11,13 @@ export type DriverStatus = 'AVAILABLE' | 'BUSY' | 'OFFLINE';
 /** A point; `label` is what people call it ("Pune Junction"), `address` and `city` come from the geocoder. */
 export interface GeoPoint { lat: number; lon: number; label?: string | null; address?: string | null; city?: string | null }
 
-/** A place in India from the geocoder (OpenStreetMap), or from the built-in city list when it is offline. */
+/**
+ * A place in India: from Google Maps (when a key is configured), the OpenStreetMap geocoder, or the built-in city
+ * list when both are offline. Google search suggestions have no coordinates yet: `api.placeDetails(id)` gives them.
+ */
 export interface Place {
-  name: string; address: string; city: string | null; state: string | null; lat: number; lon: number;
-  kind: string; source: 'osm' | 'offline';
+  name: string; address: string; city: string | null; state: string | null; lat: number | null; lon: number | null;
+  kind: string; source: 'google' | 'osm' | 'offline'; id?: string | null;
 }
 
 export interface City { name: string; state: string; lat: number; lon: number }
@@ -85,10 +90,15 @@ const serviceOf = (path: string) =>
 
 async function http<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
+  const token = getSession()?.token;
   try {
     res = await fetch(path, {
       ...init,
-      headers: init?.body ? { 'Content-Type': 'application/json', ...init?.headers } : init?.headers,
+      headers: {
+        ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...init?.headers,
+      },
     });
   } catch {
     throw new ApiError('Cannot reach Safar. Is ./run.sh still running?', 0);
@@ -98,6 +108,7 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
   try { body = text ? JSON.parse(text) : undefined; } catch { body = undefined; }
   if (!res.ok) {
     // The dev proxy answers 500/502/504 with no JSON when a service is down.
+    if (res.status === 401 && token && !path.startsWith('/api/v1/auth')) signOut();
     if (res.status >= 500 && !body) throw new ApiError(`${serviceOf(path)} is not running. Restart ./run.sh.`, res.status);
     throw new ApiError(body?.detail ?? body?.message ?? body?.title ?? body?.error ?? `${res.status} ${res.statusText}`, res.status);
   }
@@ -109,6 +120,19 @@ const qs = (params: Record<string, string | number | boolean | undefined | null>
     Object.entries(params).filter(([, v]) => v !== undefined && v !== null).map(([k, v]) => [k, String(v)]),
   ).toString();
 
+export interface CodeSent { expiresInSeconds: number; devOtp: string | null }
+type Issued = Pick<Session, 'token' | 'subject' | 'roles' | 'expiresAt'>;
+
+export const auth = {
+  /** Texts a 6-digit login code (in dev mode, with no SMS gateway, the code comes back in the reply). */
+  sendCode: (phone: string, role: 'RIDER' | 'DRIVER') =>
+    http<CodeSent>('/api/v1/auth/otp', { method: 'POST', body: JSON.stringify({ phone, role }) }),
+  verify: (phone: string, role: 'RIDER' | 'DRIVER', otp: string, name?: string) =>
+    http<Issued>('/api/v1/auth/verify', { method: 'POST', body: JSON.stringify({ phone, role, otp, name }) }),
+  admin: (password: string) =>
+    http<Issued>('/api/v1/auth/admin', { method: 'POST', body: JSON.stringify({ password }) }),
+};
+
 export const api = {
   quote: (type: VehicleType, p: GeoPoint, d: GeoPoint) =>
     http<Quote>(`/api/v1/pricing/quote?${qs({
@@ -116,8 +140,9 @@ export const api = {
     })}`),
   route: (from: GeoPoint, to: GeoPoint) =>
     http<RoadRoute>(`/api/v1/routes?${qs({ fromLat: from.lat, fromLon: from.lon, toLat: to.lat, toLon: to.lon })}`),
-  searchPlaces: (q: string, near?: GeoPoint | null, limit = 6) =>
-    http<Place[]>(`/api/v1/places?${qs({ q, lat: near?.lat, lon: near?.lon, limit })}`),
+  searchPlaces: (q: string, near?: GeoPoint | null, limit = 6, session?: string) =>
+    http<Place[]>(`/api/v1/places?${qs({ q, lat: near?.lat, lon: near?.lon, limit, session })}`),
+  placeDetails: (id: string, session?: string) => http<Place>(`/api/v1/places/details?${qs({ id, session })}`),
   reverse: (p: GeoPoint) => http<Place>(`/api/v1/places/reverse?${qs({ lat: p.lat, lon: p.lon })}`),
   cities: () => http<City[]>('/api/v1/places/cities'),
   /** Demo only: asks the fleet simulator to bring a few drivers near a pickup that has none. */
@@ -125,7 +150,7 @@ export const api = {
     fetch(`/sim/spawn?${qs({ lat: p.lat, lon: p.lon })}`, { method: 'POST' }).then((r) => r.ok).catch(() => false),
   surgeZones: () => http<ZoneStats[]>('/api/v1/pricing/zones'),
 
-  requestTrip: (body: { riderId: string; vehicleType: VehicleType; pickup: GeoPoint; dropoff: GeoPoint; paymentMethod: PaymentMethod }) =>
+  requestTrip: (body: { riderId?: string; vehicleType: VehicleType; pickup: GeoPoint; dropoff: GeoPoint; paymentMethod: PaymentMethod }) =>
     http<Trip>('/api/v1/trips', { method: 'POST', body: JSON.stringify(body) }),
   trip: (id: string) => http<Trip>(`/api/v1/trips/${id}`),
   trips: (f: { riderId?: string; driverId?: string; active?: boolean; limit?: number } = {}) =>
@@ -168,6 +193,7 @@ export const api = {
       return 'DOWN';
     }
   },
+  /** Admin only. */
   breakers: (svc: ServiceName) =>
     http<{ circuitBreakers: Record<string, BreakerState> }>(`/svc/${svc}/actuator/circuitbreakers`),
 };

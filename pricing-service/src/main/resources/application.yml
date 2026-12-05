@@ -64,9 +64,39 @@ places:
   search-cache-ttl: 7d
   reverse-cache-ttl: 30d
 
+# Google Maps Platform (optional): set GOOGLE_MAPS_API_KEY to use Google's traffic-aware routes, place search
+# and addresses, with the open-data providers above as the fallback. Needs Routes API, Places API (New) and
+# Geocoding API enabled on the key. Never commit the key: put it in .env.local (ignored by git) or the environment.
+google:
+  maps:
+    api-key: ${GOOGLE_MAPS_API_KEY:}
+    routes-url: ${GOOGLE_ROUTES_URL:https://routes.googleapis.com}
+    places-url: ${GOOGLE_PLACES_URL:https://places.googleapis.com}
+    geocode-url: ${GOOGLE_GEOCODE_URL:https://maps.googleapis.com}
+    connect-timeout: 1s
+    read-timeout: 3s
+    route-cache-ttl: 5m
+    language: en-IN
+
 resilience4j:
   circuitbreaker:
     instances:
+      googleRouting:
+        sliding-window-size: 10
+        minimum-number-of-calls: 4
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 60s
+        permitted-number-of-calls-in-half-open-state: 2
+        ignore-exceptions:
+          - com.rideshare.pricing.routing.OsrmClient$RoutingException
+      googlePlaces:
+        sliding-window-size: 10
+        minimum-number-of-calls: 4
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 60s
+        permitted-number-of-calls-in-half-open-state: 2
+        ignore-exceptions:
+          - java.lang.IllegalArgumentException
       geocoding:
         sliding-window-size: 10
         minimum-number-of-calls: 4
@@ -87,3 +117,9 @@ management:
     web:
       exposure:
         include: health,info,metrics,circuitbreakers,circuitbreakerevents
+
+# Login tokens: the same JWT_SECRET on every service (run.sh generates one; never commit it).
+security:
+  jwt:
+    secret: ${JWT_SECRET:}
+    issuer: safar

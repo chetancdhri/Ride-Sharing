@@ -20,8 +20,15 @@ public class PlacesController {
 
     @GetMapping
     public List<Place> search(@RequestParam String q, @RequestParam(required = false) Double lat,
-                              @RequestParam(required = false) Double lon, @RequestParam(defaultValue = "6") int limit) {
-        return places.search(q, lat, lon, limit);
+                              @RequestParam(required = false) Double lon, @RequestParam(defaultValue = "6") int limit,
+                              @RequestParam(required = false) String session) {
+        return places.search(q, lat, lon, limit, session);
+    }
+
+    /** Where a search suggestion without coordinates (a Google suggestion) is. */
+    @GetMapping("/details")
+    public Place details(@RequestParam String id, @RequestParam(required = false) String session) {
+        return places.details(id, session);
     }
 
     @GetMapping("/reverse")

@@ -70,6 +70,25 @@ Fares are rounded to whole rupees and multiplied by the zone's peak-pricing fact
 never contains it (`otp: null`), and `POST /trips/{id}/start` needs it: a wrong OTP gets **422**, so a ride can't
 be started by the wrong vehicle or without the rider present.
 
+## Security (Spring Security, JWT)
+
+Every API needs a login token, and each person can only see and change what is theirs.
+
+- **Travellers and partners sign in with their mobile number and a 6-digit code** (`POST /api/v1/auth/otp`, then
+  `POST /api/v1/auth/verify`). Codes are stored only as a hash in Redis, last 5 minutes, work once, allow 5 tries,
+  and at most 6 can be sent per number per hour. There is no SMS gateway yet, so in demo mode
+  (`AUTH_DEV_OTP=true`, the default) the code is shown on screen; plug an SMS provider into `AuthService.sendCode`
+  and set `AUTH_DEV_OTP=false` for real use.
+- **Admin** signs in with `ADMIN_PASSWORD` (10 wrong tries lock it for 15 minutes). `./run.sh` generates the password
+  and the token-signing secret `JWT_SECRET` once into `~/.safar/secrets` (readable only by you) and prints the password.
+- Tokens are HS256 JWTs signed with `JWT_SECRET`; all four services check them (OAuth2 resource server).
+  Roles: `RIDER`, `DRIVER`, `ADMIN`, plus `SERVICE` for service-to-service calls and `SIMULATOR` for the demo fleet,
+  which may only drive its own `sim-*` drivers.
+- Rules: a traveller sees only their own rides (with the ride OTP) and is the only one who can rate them; a driver
+  can only send their own location, see rides offered or assigned to them (never the OTP), and accept, start or
+  end only those; ride lists of everyone, `/api/v1/drivers`, peak-pricing zones and `/actuator/*` (except health)
+  are for Admin. No token gives **401**, someone else's ride **403**.
+
 ## Web portals (`frontend/`)
 
 Three separate apps built from one Vite multi-page project, sharing only the API client and map helpers in `src/shared/`.
@@ -113,6 +132,21 @@ dashed, the circuit breaker (`routing`, shown in Admin) stops waiting on it, and
 Browsers give a page GPS only on `localhost` or `https://`: on this computer use localhost; for a phone run
 `./run.sh phone` and open the `https://<your-computer's-IP>:5173/driver/` address it prints (accept the self-signed
 certificate, then allow location).
+
+**Google Maps (optional, most precise).** Put a key in `.env.local` at the top of the project (ignored by git; see
+`.env.example`) and `./run.sh` uses it:
+```bash
+GOOGLE_MAPS_API_KEY=AIza...      # Routes API, Places API (New), Geocoding API, Map Tiles API enabled
+```
+Then routes and fares use Google's **traffic-aware** driving routes, "Where to?" uses **Google Places** autocomplete
+(India only, the picked place's exact coordinates are fetched on selection; typing and picking count as one billed
+session), pins get Google street addresses, and both map styles use **Google map tiles** (satellite with Google's
+roads and labels, or the Google roadmap) with Google's attribution. The server key never reaches the browser; the
+tiles use `GOOGLE_MAPS_BROWSER_KEY` if set (restrict it by HTTP referrer), otherwise the same key. Google content is not
+stored (routes are reused for 5 minutes only). If Google refuses the key or is down, each part falls back on its own
+to the open-data providers above (separate `googleRouting` / `googlePlaces` circuit breakers), so nothing breaks.
+Google charges per request beyond its monthly free usage: set budget alerts and per-API quotas in the Cloud console.
+With Docker: `GOOGLE_MAPS_API_KEY=... docker compose up --build`.
 
 Map: Leaflet with CARTO/OpenStreetMap tiles; a plain grid shows if tiles can't load. To use your own CARTO key
 (Voyager style), put `VITE_CARTO_API_KEY=...` in `frontend/.env.local` (git-ignored; see `.env.example`), or
@@ -216,6 +250,8 @@ if you have them, and otherwise downloads them once into `~/.safar` (no sudo). K
 Redis is compiled once from source, which needs Apple's command-line tools: if the script asks, run
 `xcode-select --install` and start it again. It then starts Redis and Kafka (data kept in `~/.safar`), builds the
 services, starts them (logs in `.run/logs/`), and runs the web portals with the driver simulator.
+It prints the **Admin password**; travellers and partners sign in with any Indian mobile number and the code shown
+on screen. Optional settings (such as a Google Maps key) go in `.env.local`, see `.env.example`.
 
 ### Option B: Docker
 ```bash
@@ -223,12 +259,15 @@ docker compose up --build
 open http://localhost:3000          # traveller app
 open http://localhost:3000/driver/  # partner (driver) app
 open http://localhost:3000/admin/   # admin console
-./scripts/demo.sh                   # optional API walkthrough, needs curl + jq
+ADMIN_PASSWORD=safar-admin ./scripts/demo.sh   # optional API walkthrough, needs curl + jq
 ```
+The Compose file has a local-only default `JWT_SECRET` and Admin password `safar-admin`: export your own
+`JWT_SECRET` (48 random characters) and `ADMIN_PASSWORD` before running it anywhere but your own computer.
 
 ### Option C: by hand
 With Redis on 6379 and Kafka on 9092 already running:
 ```bash
+export JWT_SECRET=$(LC_ALL=C tr -dc A-Za-z0-9 </dev/urandom | head -c 48) ADMIN_PASSWORD=choose-one AUTH_DEV_OTP=true
 mvn install
 for s in location pricing matching trip; do
   java -jar $s-service/target/$s-service-1.0.0-SNAPSHOT.jar > /tmp/$s.log 2>&1 &
@@ -237,7 +276,8 @@ cd frontend && npm install && npm run dev   # web server + fleet simulator on ht
 ```
 Use two browser windows, or one normal and one private, to be the traveller and the driver at the same time.
 
-`mvn test` runs 49 tests. The Redis tests (`DriverGeoRepositoryRedisTest`, database 15, and
+`mvn test` runs 85 tests, including the access rules (`TripSecurityTest`), login codes (`AuthServiceTest`) and the
+Google clients against a local stand-in (`GoogleMapsTest`). The Redis tests (`DriverGeoRepositoryRedisTest`, database 15, and
 `RedisTripRepositoryTest`, database 14) need a Redis at `REDIS_HOST:REDIS_PORT` and are skipped if none is reachable.
 
 ## Troubleshooting
@@ -254,11 +294,20 @@ Use two browser windows, or one normal and one private, to be the traveller and 
 | Search only finds cities; pins say "Near <city>" | The place search server (Photon) can't be reached: check the internet connection, or set `GEOCODER_URL` to your own Photon. |
 | Routes are straight dashed lines; "Road routing server not reachable" | The OSRM server can't be reached (no internet, or a firewall). Fares and maps fall back to estimates. Fix the connection or set `ROUTING_URL` to your own OSRM. |
 | "Location needs a secure page" / GPS doesn't work on a phone | Phones only allow GPS on https: start with `./run.sh phone` and open the https address it prints, accept the certificate warning, then allow location. Phone and computer must be on the same Wi-Fi. |
+| "Please sign in again" / back at the sign-in screen | The login token expired or the secrets changed (e.g. `~/.safar/secrets` was deleted). Sign in again. |
+| Admin password forgotten | It is in `~/.safar/secrets` (`ADMIN_PASSWORD=`). Change it there and restart. |
+| Google search/routes not used although a key is set | Check that Routes API, Places API (New) and Geocoding API are enabled for the key and billing is on; the Admin page shows the `googleRouting`/`googlePlaces` breakers. Until fixed, the open-data providers are used. |
 | App shows "… service is not running" | That service crashed: its log is in `.run/logs/`. Restart with `./run.sh`. |
 
 ### API sketch
 
+Every call except login needs `Authorization: Bearer <token>`.
 ```bash
+# Login (trip-service)
+POST :8080/api/v1/auth/otp     {"phone":"9845012345","role":"RIDER"}     # or "DRIVER"; demo mode returns devOtp
+POST :8080/api/v1/auth/verify  {"phone":"9845012345","role":"RIDER","otp":"123456","name":"Priya"}  # -> {token,...}
+POST :8080/api/v1/auth/admin   {"password":"..."}
+
 # Partner (driver) app
 PUT  :8081/api/v1/drivers/{id}/location   {"latitude":12.976,"longitude":77.607,"vehicleType":"AUTO","rating":4.8,
                                            "name":"Ramesh Kumar","vehicleNumber":"KA 01 AB 1234"}
@@ -273,12 +322,13 @@ GET  :8082/api/v1/pricing/quote?pickupLat=..&pickupLon=..&dropoffLat=..&dropoffL
 GET  :8082/api/v1/pricing/surge?lat=..&lon=..&vehicleType=AUTO
 GET  :8082/api/v1/pricing/zones           # active zones: demand, supply, multiplier
 GET  :8082/api/v1/places?q=pune+junction&lat=..&lon=..   # address search in India, nearest first
+GET  :8082/api/v1/places/details?id=google:..&session=..   # coordinates of a Google suggestion
 GET  :8082/api/v1/places/reverse?lat=..&lon=..        # address at an exact point
 GET  :8082/api/v1/places/cities                       # major Indian cities
 GET  :8082/api/v1/routes?fromLat=..&fromLon=..&toLat=..&toLon=..   # road route: km, minutes, [[lat,lon]...], source road|estimate
 
 # Traveller app
-POST :8080/api/v1/trips  {"riderId":"r1","vehicleType":"AUTO","paymentMethod":"UPI",
+POST :8080/api/v1/trips  {"vehicleType":"AUTO","paymentMethod":"UPI",     # rider from the token
                           "pickup":{"lat":..,"lon":..,"label":"MG Road"},"dropoff":{"lat":..,"lon":..}}
 GET  :8080/api/v1/trips/{id}             # includes the OTP (traveller's view)
 GET  :8080/api/v1/trips?riderId=..&driverId=..&active=true   # with driverId the OTP is hidden
@@ -298,10 +348,11 @@ GET  :8080/actuator/circuitbreakers     GET :8083/actuator/circuitbreakerevents
 ## What a production version would add
 
 - **A relational store + transactional outbox** for trips (Postgres + Debezium) instead of Redis and the publish-after-save step.
-- **Real authentication**: SMS OTP login for travellers and drivers and signed tokens on every API call; today the sign-in only identifies you.
+- **An SMS gateway** for the login codes (today shown on screen in demo mode), refresh tokens and token revocation, and
+  asymmetric (RS256) token signing from a dedicated auth service so services hold only the public key.
 - **Batch matching** over many requests at once (Hungarian / min-cost flow) instead of one offer at a time.
 - **Push updates** (WebSocket/SSE) instead of the web app polling every 1–2 s.
 - An **API gateway / BFF** with auth in front of the services; the web app currently reaches them through a path-routing proxy.
 - **Redis Cluster**: hash-tag keys so the multi-key Lua scripts stay in one slot; shard geo indexes by city.
 - **Surge engine sharding** or leader election, since every replica recomputes every zone now (safe, but redundant).
-- A self-hosted OSRM/Valhalla with live traffic for ETAs, map matching of noisy GPS, OpenTelemetry tracing across REST/gRPC/Kafka, authN/Z, rate limiting, schema registry (Avro/Protobuf) for events.
+- A self-hosted OSRM/Valhalla with live traffic for ETAs, map matching of noisy GPS, OpenTelemetry tracing across REST/gRPC/Kafka, rate limiting, schema registry (Avro/Protobuf) for events.

@@ -65,3 +65,5 @@ button { font: inherit; }
 /* On imagery, make the attribution and route casings stand out */
 .map-satellite .leaflet-control-attribution { background: rgba(255,255,255,.75); }
 .map-satellite { background: #1b1f17; }
+.map-google-logo { display: block; margin: 0 0 4px 4px !important; pointer-events: none; }
+.ps-google { text-align: right; padding: 4px 10px !important; }

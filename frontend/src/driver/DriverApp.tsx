@@ -6,6 +6,8 @@ import { driverIcon, stopIcon } from '../shared/icons';
 import { fmtKm, fmtMoney, haversineKm, inIndia, placeName } from '../shared/geo';
 import { PlaceSearch, describe, useAddress } from '../shared/places';
 import { useLocalStorage, usePoll } from '../shared/hooks';
+import { signOut, useSession } from '../shared/auth';
+import { useOtpLogin } from '../shared/login';
 import { MovingMarker, RouteLine, currentPosition, metres, pointAlong, useGps, useRoute } from '../shared/route';
 import { Circle } from 'react-leaflet';
 import { NumberPlate, VEHICLES, VehicleArt, vehicle } from '../shared/vehicles';
@@ -17,15 +19,68 @@ interface Profile {
 const PLATE = /^[A-Z]{2}\s?\d{1,2}\s?[A-Z]{0,3}\s?\d{4}$/;
 
 export default function DriverApp() {
+  const session = useSession();
   const [profile, setProfile] = useLocalStorage<Profile | null>('safar.partner', () => null);
-  return profile
-    ? <Dashboard profile={profile} onLogout={() => setProfile(null)} />
-    : <Onboarding onDone={setProfile} />;
+  if (!session) return <PhoneLogin />;
+  if (!profile || profile.id !== session.subject) {
+    return <Onboarding id={session.subject} name={session.name ?? ''} phone={session.phone ?? ''} onDone={setProfile} />;
+  }
+  return <Dashboard profile={profile} onLogout={signOut} />;
 }
 
-function Onboarding({ onDone }: { onDone: (p: Profile) => void }) {
+function Hero() {
+  return (
+    <div className="d-hero">
+      <div className="d-brand"><span className="d-logo">S</span>Safar <b>Partner</b></div>
+      <h1>Drive with Safar.<br />Earn on your own time.</h1>
+      <p>Zero commission on your first 10 rides. Daily payouts to your bank.</p>
+    </div>
+  );
+}
+
+/** Step 1: verify the partner's mobile number with a one-time code. */
+function PhoneLogin() {
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
+  const [code, setCode] = useState('');
+  const login = useOtpLogin('DRIVER');
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (name.trim().length < 2) return login.setError('Please enter your full name.');
+    if (!login.sent) void login.sendCode(phone);
+    else void login.verify(phone, code, name.trim());
+  };
+  return (
+    <div className="d-app d-onboard">
+      <Hero />
+      <form className="d-form" onSubmit={submit}>
+        <label>Full name<input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Ramesh Kumar"
+                               disabled={!!login.sent} /></label>
+        <label>Mobile number
+          <div className="d-phone"><span>+91</span><input inputMode="numeric" maxLength={10} value={phone} disabled={!!login.sent}
+            onChange={(e) => setPhone(e.target.value.replace(/\D/g, ''))} placeholder="98450 12345" /></div>
+        </label>
+        {login.sent && (
+          <label>6-digit code sent to +91 {phone}
+            <input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} autoFocus placeholder="••••••"
+                   onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} />
+          </label>
+        )}
+        {login.sent?.devOtp && <p className="d-fine">Demo mode (no SMS gateway): your code is <b>{login.sent.devOtp}</b></p>}
+        {login.error && <p className="d-error">{login.error}</p>}
+        <button className="d-primary" disabled={login.busy}>
+          {login.busy ? 'Please wait…' : login.sent ? 'Verify and continue' : 'Send code'}
+        </button>
+        {login.sent && (
+          <button type="button" className="d-link" onClick={() => { setCode(''); login.changeNumber(); }}>Change number</button>
+        )}
+      </form>
+    </div>
+  );
+}
+
+/** Step 2: vehicle and where the shift starts. */
+function Onboarding({ id, name, phone, onDone }: { id: string; name: string; phone: string; onDone: (p: Profile) => void }) {
   const [type, setType] = useState<VehicleType>('AUTO');
   const [plate, setPlate] = useState('');
   const [start, setStart] = useState<GeoPoint | null>(null);
@@ -43,12 +98,10 @@ function Onboarding({ onDone }: { onDone: (p: Profile) => void }) {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     const number = plate.trim().toUpperCase().replace(/\s+/g, ' ');
-    if (name.trim().length < 2) return setError('Please enter your full name.');
-    if (!/^[6-9]\d{9}$/.test(phone)) return setError('Enter a valid 10-digit Indian mobile number.');
     if (!PLATE.test(number)) return setError('Enter the registration number like MH 12 AB 1234.');
     if (!start) return setError('Choose where you start your shift: search your area or use your location.');
     if (!inIndia(start)) return setError('Safar operates within India only.');
-    const p: Profile = { id: `partner-${phone}`, name: name.trim(), phone, vehicleType: type, vehicleNumber: number, rating: 4.8 };
+    const p: Profile = { id, name: name || 'Partner', phone, vehicleType: type, vehicleNumber: number, rating: 4.8 };
     setBusy(true);
     try {
       await api.ping(p.id, start, p.vehicleType, { name: p.name, vehicleNumber: p.vehicleNumber, rating: p.rating });
@@ -63,17 +116,9 @@ function Onboarding({ onDone }: { onDone: (p: Profile) => void }) {
 
   return (
     <div className="d-app d-onboard">
-      <div className="d-hero">
-        <div className="d-brand"><span className="d-logo">S</span>Safar <b>Partner</b></div>
-        <h1>Drive with Safar.<br />Earn on your own time.</h1>
-        <p>Zero commission on your first 10 rides. Daily payouts to your bank.</p>
-      </div>
+      <Hero />
       <form className="d-form" onSubmit={submit}>
-        <label>Full name<input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Ramesh Kumar" /></label>
-        <label>Mobile number
-          <div className="d-phone"><span>+91</span><input inputMode="numeric" maxLength={10} value={phone}
-            onChange={(e) => setPhone(e.target.value.replace(/\D/g, ''))} placeholder="98450 12345" /></div>
-        </label>
+        <p className="d-fine">Signed in as {name || 'Partner'} · +91 {phone}</p>
         <div className="d-label">Vehicle</div>
         <div className="d-vehicles">
           {VEHICLES.map((v) => (
@@ -94,7 +139,8 @@ function Onboarding({ onDone }: { onDone: (p: Profile) => void }) {
         </button>
         {error && <p className="d-error">{error}</p>}
         <button className="d-primary" disabled={busy}>{busy ? 'Registering…' : 'Start earning'}</button>
-        <p className="d-fine">Demo app: no OTP login or document checks. Your details stay in this browser and the local backend.</p>
+        <button type="button" className="d-link" onClick={signOut}>Use a different number</button>
+        <p className="d-fine">Demo app: no document checks. Vehicle details stay in this browser and the local backend.</p>
       </form>
     </div>
   );

@@ -1,34 +1,41 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Marker, Tooltip } from 'react-leaflet';
-import { api, type GeoPoint, type NearbyDriver, type PaymentMethod, type Quote, type Trip, type VehicleType } from '../shared/api';
+import { ApiError, api, type GeoPoint, type NearbyDriver, type PaymentMethod, type Quote, type Trip, type VehicleType } from '../shared/api';
 import { FitTo, MapBase, MapClick } from '../shared/MapBase';
 import { driverIcon, stopIcon } from '../shared/icons';
 import { STATUS } from '../shared/colors';
 import { MAX_TRIP_KM, etaMinutes, fmtDate, fmtKm, fmtMoney, fmtTime, haversineKm, inIndia, placeName } from '../shared/geo';
 import { PlaceSearch, describe } from '../shared/places';
 import { useLocalStorage, usePoll } from '../shared/hooks';
+import { signOut, useSession } from '../shared/auth';
+import { useOtpLogin } from '../shared/login';
 import { MovingMarker, RouteLine, currentPosition, useRoute } from '../shared/route';
 import { NumberPlate, VEHICLES, VehicleArt, vehicle } from '../shared/vehicles';
 
 type Field = 'pickup' | 'drop';
 const TERMINAL = ['COMPLETED', 'CANCELLED', 'NO_DRIVER_FOUND'];
+const LOCATING = 'Locating address…';
 
 interface Traveller { id: string; name: string; phone: string }
 
 export default function RiderApp() {
-  const [me, setMe] = useLocalStorage<Traveller | null>('safar.traveller', () => null);
-  return me ? <Booking me={me} onSignOut={() => setMe(null)} /> : <SignIn onDone={setMe} />;
+  const session = useSession();
+  const me: Traveller | null = session && {
+    id: session.subject, name: session.name || 'Traveller', phone: session.phone ?? session.subject.replace(/^rider-/, ''),
+  };
+  return me ? <Booking me={me} onSignOut={signOut} /> : <SignIn />;
 }
 
-function SignIn({ onDone }: { onDone: (t: Traveller) => void }) {
+function SignIn() {
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
-  const [error, setError] = useState<string>();
+  const [code, setCode] = useState('');
+  const login = useOtpLogin('RIDER');
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (name.trim().length < 2) return setError('Please enter your name.');
-    if (!/^[6-9]\d{9}$/.test(phone)) return setError('Enter a valid 10-digit Indian mobile number.');
-    onDone({ id: `rider-${phone}`, name: name.trim(), phone });
+    if (name.trim().length < 2) return login.setError('Please enter your name.');
+    if (!login.sent) void login.sendCode(phone);
+    else void login.verify(phone, code, name.trim());
   };
   return (
     <div className="r-app">
@@ -42,17 +49,33 @@ function SignIn({ onDone }: { onDone: (t: Traveller) => void }) {
           <h1 className="r-title">Bike, Auto or Cab.<br />Book in seconds.</h1>
           <p className="muted">Sign in with your mobile number to book rides anywhere in India.</p>
           <label className="r-field">Your name
-            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Priya Sharma" autoFocus />
+            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Priya Sharma"
+                   autoFocus disabled={!!login.sent} />
           </label>
           <label className="r-field">Mobile number
             <div className="r-phone"><span>+91</span>
-              <input inputMode="numeric" maxLength={10} value={phone} placeholder="98450 12345"
+              <input inputMode="numeric" maxLength={10} value={phone} placeholder="98450 12345" disabled={!!login.sent}
                      onChange={(e) => setPhone(e.target.value.replace(/\D/g, ''))} />
             </div>
           </label>
-          {error && <p className="error">{error}</p>}
-          <button className="r-book">Continue</button>
-          <p className="r-note">Your ride history is saved to this number.</p>
+          {login.sent && (
+            <>
+              <label className="r-field">6-digit code sent to +91 {phone}
+                <input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} autoFocus
+                       placeholder="••••••" onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} />
+              </label>
+              {login.sent.devOtp && (
+                <p className="r-note">Demo mode (no SMS gateway): your code is <b>{login.sent.devOtp}</b></p>
+              )}
+            </>
+          )}
+          {login.error && <p className="error">{login.error}</p>}
+          <button className="r-book" disabled={login.busy}>
+            {login.busy ? 'Please wait…' : login.sent ? 'Verify and sign in' : 'Send code'}
+          </button>
+          {login.sent
+            ? <button type="button" className="r-link-btn" onClick={() => { setCode(''); login.changeNumber(); }}>Change number</button>
+            : <p className="r-note">Your ride history is saved to this number.</p>}
         </form>
       </div>
     </div>
@@ -67,7 +90,8 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
   const [editing, setEditing] = useState<Field>(pickup ? 'drop' : 'pickup');
   const [selected, setSelected] = useLocalStorage<VehicleType>('safar.vehicle', () => 'AUTO');
   const [payment, setPayment] = useLocalStorage<PaymentMethod>('safar.payment', () => 'UPI');
-  const [tripId, setTripId] = useLocalStorage<string | null>('safar.activeTrip', () => null);
+  // Per account, so signing in with another number never shows (or polls) someone else's ride.
+  const [tripId, setTripId] = useLocalStorage<string | null>(`safar.activeTrip.${me.id}`, () => null);
   const [quotes, setQuotes] = useState<Partial<Record<VehicleType, Quote>>>({});
   const [booking, setBooking] = useState(false);
   const [error, setError] = useState<string>();
@@ -105,6 +129,7 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
 
   // Fares for every category at once, refreshed so peak pricing stays current.
   useEffect(() => {
+    setQuotes({}); // never show the fare of the previous pickup/drop
     if (!pickup || !drop || tripId) return;
     let alive = true;
     const load = async () => {
@@ -133,19 +158,29 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
     return Object.fromEntries(entries) as Record<VehicleType, NearbyDriver[]>;
   }, 3000, [pickup?.lat, pickup?.lon, tripId]);
 
-  const { data: trip } = usePoll<Trip | null>(() => (tripId ? api.trip(tripId) : Promise.resolve(null)), 1000, [tripId]);
+  const { data: trip } = usePoll<Trip | null>(async () => {
+    if (!tripId) return null;
+    try {
+      return await api.trip(tripId);
+    } catch (e) {
+      // The saved ride is gone (data reset) or isn't this account's: back to booking instead of a stuck screen.
+      if (e instanceof ApiError && (e.status === 403 || e.status === 404)) setTripId(null);
+      throw e;
+    }
+  }, 1000, [tripId]);
   const { data: driver } = usePoll(() => (trip?.driverId ? api.driver(trip.driverId) : Promise.resolve(null)), 1500, [trip?.driverId]);
   const { data: history } = usePoll(() => api.trips({ riderId, limit: 6 }), 5000, [riderId, trip?.status]);
 
   // A tap or a dragged pin keeps the exact point and gets the address there.
   const onMap = async (p: GeoPoint, field: Field = editing) => {
     if (tripId) return;
-    setStop(field, { ...p, label: 'Locating address…' });
+    setStop(field, { ...p, label: LOCATING });
     setStop(field, await describe(p));
   };
 
+  const locatingStop = [pickup, drop].some((p) => p?.label === LOCATING);
   const book = async () => {
-    if (!pickup || !drop) return;
+    if (!pickup || !drop || locatingStop) return;
     setBooking(true);
     setError(undefined);
     try {
@@ -245,7 +280,7 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
                       </button>
                     ))}
                   </div>
-                  <button className="r-book" disabled={booking || !selectedQuote} onClick={book}>
+                  <button className="r-book" disabled={booking || !selectedQuote || locatingStop} onClick={book}>
                     {booking ? 'Booking…' : `Book ${vehicle(selected).name}${selectedQuote ? ` · ${fmtMoney(selectedQuote.totalFare)}` : ''}`}
                   </button>
                   {selectedQuote && <p className="r-note">Includes taxes. {selectedQuote.distanceKm.toFixed(1)} km{selectedQuote.routeSource === 'road' ? ' by road' : ''} · about {selectedQuote.durationMinutes} min ride.</p>}

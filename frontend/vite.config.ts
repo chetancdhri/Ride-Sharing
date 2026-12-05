@@ -32,6 +32,7 @@ export default defineConfig({
     port: 5173,
     host: phone ? true : undefined,
     proxy: {
+      '/api/v1/auth': svc(8080),
       '/api/v1/trips': svc(8080),
       '/api/v1/drivers': svc(8081),
       '/api/v1/pricing': svc(8082),

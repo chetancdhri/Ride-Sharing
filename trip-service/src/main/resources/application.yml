@@ -73,3 +73,18 @@ management:
   endpoint:
     health:
       show-details: always
+
+# Sign-in. AUTH_DEV_OTP=true shows the login code in the app because no SMS gateway is connected;
+# set it to false once one is. ADMIN_PASSWORD enables the admin console login (run.sh generates one).
+auth:
+  dev-otp: ${AUTH_DEV_OTP:true}
+  admin-password: ${ADMIN_PASSWORD:}
+  otp-ttl: 5m
+  max-attempts: 5
+  max-codes-per-hour: 6
+
+# Login tokens: the same JWT_SECRET on every service (run.sh generates one; never commit it).
+security:
+  jwt:
+    secret: ${JWT_SECRET:}
+    issuer: safar
