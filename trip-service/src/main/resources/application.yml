@@ -76,12 +76,27 @@ management:
 
 # Sign-in. AUTH_DEV_OTP=true shows the login code in the app because no SMS gateway is connected;
 # set it to false once one is. ADMIN_PASSWORD enables the admin console login (run.sh generates one).
+safar:
+  env: ${SAFAR_ENV:development}   # "production" refuses demo-only settings (see ProductionGuard)
+
 auth:
   dev-otp: ${AUTH_DEV_OTP:true}
   admin-password: ${ADMIN_PASSWORD:}
   otp-ttl: 5m
   max-attempts: 5
   max-codes-per-hour: 6
+  # Login codes by SMS: SMS_PROVIDER = none | msg91 | fast2sms | twilio | webhook (see DEPLOY.md)
+  sms:
+    provider: ${SMS_PROVIDER:none}
+    app-name: ${SMS_APP_NAME:Safar}
+    msg91-auth-key: ${MSG91_AUTH_KEY:}
+    msg91-template-id: ${MSG91_TEMPLATE_ID:}
+    fast2sms-api-key: ${FAST2SMS_API_KEY:}
+    twilio-account-sid: ${TWILIO_ACCOUNT_SID:}
+    twilio-auth-token: ${TWILIO_AUTH_TOKEN:}
+    twilio-from: ${TWILIO_FROM:}
+    webhook-url: ${SMS_WEBHOOK_URL:}
+    webhook-token: ${SMS_WEBHOOK_TOKEN:}
 
 # Login tokens: the same JWT_SECRET on every service (run.sh generates one; never commit it).
 security:

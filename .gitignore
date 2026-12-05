@@ -10,3 +10,5 @@ dist/
 *.local
 *.tsbuildinfo
 .run/
+.env.production
+backups/

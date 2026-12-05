@@ -16,6 +16,9 @@ Then open <http://localhost:5173/> (traveller), <http://localhost:5173/driver/> 
 <http://localhost:5173/admin/> (admin). Ctrl-C stops everything. See [Running](#running) for details, and
 [Troubleshooting](#troubleshooting) if something goes wrong.
 
+**Host it on the internet:** one server, your domain, HTTPS and SMS login codes. Run `./deploy/deploy.sh` on the
+server; [DEPLOY.md](DEPLOY.md) walks through everything (domain, SMS provider, Google keys, backups, updates).
+
 **Nothing to install:** on the GitHub page, **Code → Codespaces → Create codespace on main**, then run `./run.sh`
 in its terminal; the app opens in a new browser tab.
 - **Backend:** four Spring Boot 3 / Java 21 microservices. They use Redis GEO for driver geo-indexing,
@@ -76,9 +79,11 @@ Every API needs a login token, and each person can only see and change what is t
 
 - **Travellers and partners sign in with their mobile number and a 6-digit code** (`POST /api/v1/auth/otp`, then
   `POST /api/v1/auth/verify`). Codes are stored only as a hash in Redis, last 5 minutes, work once, allow 5 tries,
-  and at most 6 can be sent per number per hour. There is no SMS gateway yet, so in demo mode
-  (`AUTH_DEV_OTP=true`, the default) the code is shown on screen; plug an SMS provider into `AuthService.sendCode`
-  and set `AUTH_DEV_OTP=false` for real use.
+  and at most 6 can be sent per number per hour. Codes go out by SMS through `SMS_PROVIDER` (MSG91, Fast2SMS,
+  Twilio or your own webhook; see [DEPLOY.md](DEPLOY.md#4-sms-for-login-codes)). Locally there is no provider, so
+  the code is shown on screen (`AUTH_DEV_OTP=true`, the default). With `SAFAR_ENV=production` (set by
+  `docker-compose.prod.yml`) trip-service refuses to start with codes on screen, no SMS provider, a weak admin password or
+  a known `JWT_SECRET`.
 - **Admin** signs in with `ADMIN_PASSWORD` (10 wrong tries lock it for 15 minutes). `./run.sh` generates the password
   and the token-signing secret `JWT_SECRET` once into `~/.safar/secrets` (readable only by you) and prints the password.
 - Tokens are HS256 JWTs signed with `JWT_SECRET`; all four services check them (OAuth2 resource server).
@@ -358,12 +363,16 @@ GET  :8080/actuator/circuitbreakers     GET :8083/actuator/circuitbreakerevents
 
 ## What a production version would add
 
+Hosting it today is covered by [DEPLOY.md](DEPLOY.md): HTTPS, SMS login, persistence, backups, rate limits, health checks and CI.
+Beyond that, see [DEPLOY.md § Before you announce it](DEPLOY.md#7-before-you-announce-it) for launch items (online payments,
+partner document checks, legal pages), and for larger scale:
+
 - **A relational store + transactional outbox** for trips (Postgres + Debezium) instead of Redis and the publish-after-save step.
-- **An SMS gateway** for the login codes (today shown on screen in demo mode), refresh tokens and token revocation, and
+- Refresh tokens and token revocation, and
   asymmetric (RS256) token signing from a dedicated auth service so services hold only the public key.
 - **Batch matching** over many requests at once (Hungarian / min-cost flow) instead of one offer at a time.
 - **Push updates** (WebSocket/SSE) instead of the web app polling every 1–2 s.
 - An **API gateway / BFF** with auth in front of the services; the web app currently reaches them through a path-routing proxy.
 - **Redis Cluster**: hash-tag keys so the multi-key Lua scripts stay in one slot; shard geo indexes by city.
 - **Surge engine sharding** or leader election, since every replica recomputes every zone now (safe, but redundant).
-- A self-hosted OSRM/Valhalla with live traffic for ETAs, map matching of noisy GPS, OpenTelemetry tracing across REST/gRPC/Kafka, rate limiting, schema registry (Avro/Protobuf) for events.
+- A self-hosted OSRM/Valhalla with live traffic for ETAs, map matching of noisy GPS, OpenTelemetry tracing across REST/gRPC/Kafka, schema registry (Avro/Protobuf) for events.

@@ -66,6 +66,12 @@ function PhoneLogin() {
                    onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} />
           </label>
         )}
+        {login.sent && (
+          <button type="button" className="d-link" disabled={login.resendIn > 0 || login.busy}
+                  onClick={() => { setCode(''); void login.resend(phone); }}>
+            {login.resendIn > 0 ? `Resend code in ${login.resendIn}s` : 'Resend code'}
+          </button>
+        )}
         {login.sent?.devOtp && <p className="d-fine">Demo mode (no SMS gateway): your code is <b>{login.sent.devOtp}</b></p>}
         {login.error && <p className="d-error">{login.error}</p>}
         <button className="d-primary" disabled={login.busy}>
@@ -140,7 +146,7 @@ function Onboarding({ id, name, phone, onDone }: { id: string; name: string; pho
         {error && <p className="d-error">{error}</p>}
         <button className="d-primary" disabled={busy}>{busy ? 'Registering…' : 'Start earning'}</button>
         <button type="button" className="d-link" onClick={signOut}>Use a different number</button>
-        <p className="d-fine">Demo app: no document checks. Vehicle details stay in this browser and the local backend.</p>
+        <p className="d-fine">Your name and vehicle number are saved on this phone and shown to travellers on your rides.</p>
       </form>
     </div>
   );

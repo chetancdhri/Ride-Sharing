@@ -2,6 +2,7 @@ package com.rideshare.trip.auth;
 
 import com.rideshare.common.security.Roles;
 import com.rideshare.common.security.Tokens;
+import com.rideshare.trip.auth.sms.SmsSender;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
@@ -43,11 +44,13 @@ public class AuthService {
     private final StringRedisTemplate redis;
     private final Tokens tokens;
     private final AuthProperties props;
+    private final SmsSender sms;
 
-    public AuthService(StringRedisTemplate redis, Tokens tokens, AuthProperties props) {
+    public AuthService(StringRedisTemplate redis, Tokens tokens, AuthProperties props, SmsSender sms) {
         this.redis = redis;
         this.tokens = tokens;
         this.props = props;
+        this.sms = sms;
     }
 
     public CodeSent sendCode(String phone, Kind kind) {
@@ -62,7 +65,15 @@ public class AuthService {
         String key = codeKey(p, kind);
         redis.opsForHash().putAll(key, Map.of("hash", sha256(code), "attempts", "0"));
         redis.expire(key, props.otpTtl());
-        // Production: hand `code` to an SMS gateway here instead of returning it.
+        if (sms != null && sms.sends()) {
+            try {
+                sms.sendCode(p, code, (int) Math.max(1, props.otpTtl().toMinutes()));
+            } catch (SmsSender.SmsFailed e) {
+                redis.delete(key);
+                redis.opsForValue().decrement(sentKey); // a failed SMS doesn't use up the hourly allowance
+                throw e;
+            }
+        }
         return new CodeSent((int) props.otpTtl().toSeconds(), props.devOtp() ? code : null);
     }
 

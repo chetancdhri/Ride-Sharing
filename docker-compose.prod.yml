@@ -1,0 +1,165 @@
+# Safar in production: one server, HTTPS by Caddy (free Let's Encrypt certificates), everything else private.
+#
+#   ./deploy/deploy.sh          first time: asks for your domain and keys, writes .env.production, starts it all
+#   ./deploy/deploy.sh update   after a git pull: rebuild and restart
+#
+# Only ports 80 and 443 are open to the internet. Redis, Kafka and the services are reachable only inside
+# the private Docker network. Settings come from .env.production (never commit it; see .env.production.example).
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "5" }
+
+x-service: &service
+  restart: unless-stopped
+  logging: *logging
+  mem_limit: 640m
+  depends_on:
+    redis: { condition: service_healthy }
+    kafka: { condition: service_healthy }
+
+x-env: &env
+  SAFAR_ENV: production
+  REDIS_HOST: redis
+  KAFKA_BOOTSTRAP: kafka:29092
+  JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env.production (deploy.sh generates one)}
+  DEMO_DRIVERS: "false"
+  MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"   # /actuator/health/liveness for the health checks
+  JAVA_TOOL_OPTIONS: -XX:+UseSerialGC -XX:+ExitOnOutOfMemoryError
+
+x-health: &health
+  interval: 15s
+  timeout: 5s
+  start_period: 120s
+  retries: 5
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: 128m
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in .env.production, e.g. safar.example.in}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+    # The certificate email is optional: only pass Caddy an "email" line when one is set.
+    entrypoint: ["sh", "-c", "[ -n \"$$ACME_EMAIL\" ] && export CADDY_EMAIL_LINE=\"email $$ACME_EMAIL\"; exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile"]
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on: [web]
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        VITE_CARTO_API_KEY: ${CARTO_API_KEY:-}
+        # Map tiles in the browser: a key restricted to https://your-domain/* (falls back to the server key).
+        VITE_GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_BROWSER_KEY:-${GOOGLE_MAPS_API_KEY:-}}
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: 128m
+    depends_on: [trip-service, location-service, pricing-service, matching-service]
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: 384m
+    # Every write is logged to disk (AOF) and snapshotted, so trips, accounts and partners survive restarts.
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--save", "300", "10"]
+    volumes: [redis-data:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+
+  kafka:
+    image: apache/kafka:3.8.0
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: 768m
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INTERNAL://:29092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_RETENTION_HOURS: 72
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: -Xmx384m -Xms256m
+    volumes: [kafka-data:/var/lib/kafka/data]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:29092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+
+  location-service:
+    <<: *service
+    build: { context: ., args: { SERVICE: location-service } }
+    environment: *env
+    healthcheck:
+      <<: *health
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8081/actuator/health/liveness"]
+
+  pricing-service:
+    <<: *service
+    build: { context: ., args: { SERVICE: pricing-service } }
+    environment:
+      <<: *env
+      # Routes and search: Google with a key (recommended for a live service); otherwise the public OpenStreetMap
+      # servers, which are meant for light use only (or point these at your own OSRM / Photon).
+      GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
+      ROUTING_URL: ${ROUTING_URL:-https://router.project-osrm.org}
+      GEOCODER_URL: ${GEOCODER_URL:-https://photon.komoot.io}
+    healthcheck:
+      <<: *health
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8082/actuator/health/liveness"]
+
+  matching-service:
+    <<: *service
+    build: { context: ., args: { SERVICE: matching-service } }
+    environment:
+      <<: *env
+      LOCATION_GRPC_TARGET: dns:///location-service:9090
+    healthcheck:
+      <<: *health
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8083/actuator/health/liveness"]
+
+  trip-service:
+    <<: *service
+    build: { context: ., args: { SERVICE: trip-service } }
+    environment:
+      <<: *env
+      PRICING_URL: http://pricing-service:8082
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env.production}
+      AUTH_DEV_OTP: ${AUTH_DEV_OTP:-false}
+      SMS_PROVIDER: ${SMS_PROVIDER:-none}
+      SMS_APP_NAME: ${SMS_APP_NAME:-Safar}
+      MSG91_AUTH_KEY: ${MSG91_AUTH_KEY:-}
+      MSG91_TEMPLATE_ID: ${MSG91_TEMPLATE_ID:-}
+      FAST2SMS_API_KEY: ${FAST2SMS_API_KEY:-}
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
+      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
+      TWILIO_FROM: ${TWILIO_FROM:-}
+      SMS_WEBHOOK_URL: ${SMS_WEBHOOK_URL:-}
+      SMS_WEBHOOK_TOKEN: ${SMS_WEBHOOK_TOKEN:-}
+    healthcheck:
+      <<: *health
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8080/actuator/health/liveness"]
+
+volumes:
+  redis-data:
+  kafka-data:
+  caddy-data:
+  caddy-config:

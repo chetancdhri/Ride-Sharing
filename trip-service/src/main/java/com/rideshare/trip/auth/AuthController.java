@@ -50,6 +50,11 @@ public class AuthController {
         return ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED, e.getMessage());
     }
 
+    @ExceptionHandler(com.rideshare.trip.auth.sms.SmsSender.SmsFailed.class)
+    public ProblemDetail smsFailed(com.rideshare.trip.auth.sms.SmsSender.SmsFailed e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE, e.getMessage());
+    }
+
     @ExceptionHandler(AuthService.TooManyRequests.class)
     public ProblemDetail tooMany(AuthService.TooManyRequests e) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.TOO_MANY_REQUESTS, e.getMessage());

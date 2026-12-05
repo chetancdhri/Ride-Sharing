@@ -76,6 +76,10 @@ function SignIn() {
               {login.sent.devOtp && (
                 <p className="r-note">Demo mode (no SMS gateway): your code is <b>{login.sent.devOtp}</b></p>
               )}
+              <button type="button" className="r-link-btn" disabled={login.resendIn > 0 || login.busy}
+                      onClick={() => { setCode(''); void login.resend(phone); }}>
+                {login.resendIn > 0 ? `Resend code in ${login.resendIn}s` : 'Resend code'}
+              </button>
             </>
           )}
           {login.error && <p className="error">{login.error}</p>}

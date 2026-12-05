@@ -38,7 +38,7 @@ class AuthServiceTest {
             assumeTrue(false, "Redis not reachable, skipping: " + e.getMessage());
         }
         redis.getConnectionFactory().getConnection().serverCommands().flushDb();
-        auth = new AuthService(redis, tokens, new AuthProperties(true, "s3cret-admin", null, 3, 4));
+        auth = new AuthService(redis, tokens, new AuthProperties(true, "s3cret-admin", null, 3, 4), null);
     }
 
     @AfterEach

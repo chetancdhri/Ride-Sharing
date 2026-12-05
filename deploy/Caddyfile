@@ -1,0 +1,29 @@
+# HTTPS for Safar. Caddy gets and renews a free Let's Encrypt certificate for $DOMAIN by itself; the domain's
+# DNS A record must point at this server and ports 80 and 443 must be open. With DOMAIN=localhost it uses
+# its own local certificate instead (for trying the production setup on your computer).
+# CADDY_EMAIL_LINE is "email you@example.com" when ACME_EMAIL is set, otherwise empty (see docker-compose.prod.yml).
+{
+	{$CADDY_EMAIL_LINE}
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+
+	# The app (nginx), which also routes /api/... to the services.
+	reverse_proxy web:80 {
+		header_up X-Forwarded-Proto {scheme}
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}
+
