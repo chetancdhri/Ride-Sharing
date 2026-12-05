@@ -30,7 +30,9 @@ public class DriverController {
             @NotNull @DecimalMin("-90") @DecimalMax("90") Double latitude,
             @NotNull @DecimalMin("-180") @DecimalMax("180") Double longitude,
             @NotNull VehicleType vehicleType,
-            @DecimalMin("1.0") @DecimalMax("5.0") Double rating) {
+            @DecimalMin("1.0") @DecimalMax("5.0") Double rating,
+            @jakarta.validation.constraints.Size(max = 60) String name,
+            @jakarta.validation.constraints.Size(max = 20) String vehicleNumber) {
     }
 
     public record StatusUpdate(@NotNull DriverStatus status) {
@@ -40,7 +42,7 @@ public class DriverController {
     public java.util.Map<String, Object> updateLocation(@PathVariable String driverId,
                                                         @Valid @RequestBody LocationUpdate body) {
         DriverStatus status = locationService.updateLocation(driverId, body.vehicleType(),
-                body.latitude(), body.longitude(), body.rating());
+                body.latitude(), body.longitude(), body.rating(), body.name(), body.vehicleNumber());
         return java.util.Map.of("driverId", driverId, "status", status);
     }
 
@@ -64,7 +66,7 @@ public class DriverController {
     @GetMapping("/nearby")
     public List<NearbyDriver> nearby(@RequestParam double lat, @RequestParam double lon,
                                      @RequestParam(defaultValue = "3") double radiusKm,
-                                     @RequestParam(defaultValue = "CAR") VehicleType vehicleType,
+                                     @RequestParam(defaultValue = "AUTO") VehicleType vehicleType,
                                      @RequestParam(defaultValue = "10") int limit) {
         return locationService.findNearby(lat, lon, radiusKm, vehicleType, limit);
     }

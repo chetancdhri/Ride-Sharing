@@ -69,3 +69,15 @@ services:
         VITE_CARTO_API_KEY: ${CARTO_API_KEY:-}   # optional: export CARTO_API_KEY=... before docker compose up
     ports: ["3000:80"]
     depends_on: [trip-service, location-service, pricing-service, matching-service]
+
+  # Simulated driver phones (21 autos, bikes and cabs around Bengaluru) so the traveller app has supply.
+  # Remove this service, or `docker compose stop simulator`, to drive only with the Partner app.
+  simulator:
+    image: node:22-alpine
+    working_dir: /sim
+    volumes: ["./frontend/sim:/sim:ro"]
+    command: ["node", "fleet.mjs"]
+    environment:
+      TRIP_URL: http://trip-service:8080
+      LOCATION_URL: http://location-service:8081
+    depends_on: [trip-service, location-service]

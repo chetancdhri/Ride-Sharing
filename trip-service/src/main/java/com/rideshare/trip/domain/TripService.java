@@ -3,7 +3,6 @@ package com.rideshare.trip.domain;
 import com.rideshare.common.events.RideRequestedEvent;
 import com.rideshare.common.events.Topics;
 import com.rideshare.common.events.TripEndedEvent;
-import com.rideshare.common.events.TripType;
 import com.rideshare.common.kafka.EventJson;
 import com.rideshare.proto.location.VehicleType;
 import com.rideshare.trip.client.PricingClient;
@@ -13,6 +12,7 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
 
 import java.time.Clock;
+import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.NoSuchElementException;
 import java.util.UUID;
@@ -29,6 +29,7 @@ public class TripService {
     private final PricingClient pricingClient;
     private final KafkaTemplate<String, String> kafka;
     private final Clock clock;
+    private final SecureRandom random = new SecureRandom();
 
     public TripService(TripRepository repository, PricingClient pricingClient,
                        KafkaTemplate<String, String> kafka, Clock clock) {
@@ -38,19 +39,21 @@ public class TripService {
         this.clock = clock;
     }
 
-    public Trip request(String riderId, TripType type, VehicleType vehicleType, GeoPoint pickup, GeoPoint dropoff) {
-        if (type == TripType.DELIVERY && vehicleType == null) {
-            vehicleType = VehicleType.BIKE;
-        }
+    public Trip request(String riderId, VehicleType vehicleType, GeoPoint pickup, GeoPoint dropoff,
+                        PaymentMethod paymentMethod) {
         if (vehicleType == null) {
-            vehicleType = VehicleType.CAR;
+            vehicleType = VehicleType.AUTO;
         }
+        if (paymentMethod == null) {
+            paymentMethod = PaymentMethod.CASH;
+        }
+        String otp = String.format("%04d", random.nextInt(10_000));
         FareQuote fare = pricingClient.quote(vehicleType, pickup, dropoff);
         Instant now = clock.instant();
-        Trip trip = repository.save(new Trip(UUID.randomUUID().toString(), riderId, type, vehicleType, pickup,
-                dropoff, TripStatus.REQUESTED, fare, null, null, null, now, now, 0));
+        Trip trip = repository.save(new Trip(UUID.randomUUID().toString(), riderId, vehicleType, pickup,
+                dropoff, TripStatus.REQUESTED, fare, paymentMethod, otp, null, null, null, now, now, 0));
 
-        var event = new RideRequestedEvent(UUID.randomUUID().toString(), now, trip.id(), riderId, type, vehicleType,
+        var event = new RideRequestedEvent(UUID.randomUUID().toString(), now, trip.id(), riderId, vehicleType,
                 pickup.lat(), pickup.lon(), dropoff.lat(), dropoff.lon(), fare.surgeMultiplier());
         try {
             // Production: write trip + event in one DB transaction (transactional outbox) and relay
@@ -64,7 +67,7 @@ public class TripService {
             repository.delete(trip.id());
             throw new DispatchUnavailableException(e);
         }
-        log.info("Trip {} requested ({} {}, fare {} {}, surge x{}{})", trip.id(), type, vehicleType,
+        log.info("Trip {} requested ({}, {}, fare {} {}, surge x{}{})", trip.id(), vehicleType, paymentMethod,
                 fare.totalFare(), fare.currency(), fare.surgeMultiplier(), fare.estimated() ? ", ESTIMATED" : "");
         return trip;
     }
@@ -84,8 +87,9 @@ public class TripService {
                 .toList();
     }
 
-    public Trip start(String tripId) {
-        return change(tripId, t -> t.transition(TripStatus.IN_PROGRESS, clock.instant()));
+    /** The driver enters the rider's OTP; a wrong code leaves the trip unchanged. */
+    public Trip start(String tripId, String otp) {
+        return change(tripId, t -> t.start(otp, clock.instant()));
     }
 
     public Trip complete(String tripId) {
@@ -114,9 +118,7 @@ public class TripService {
         if (t.status() == TripStatus.CANCELLED) {
             // Rider gave up first: hand the driver straight back to the pool.
             log.info("Trip {} was cancelled before match; releasing driver {}", tripId, driverId);
-            publishEnded(new Trip(t.id(), t.riderId(), t.type(), t.vehicleType(), t.pickup(), t.dropoff(), t.status(),
-                    t.fare(), driverId, null, null, t.createdAt(), t.updatedAt(), t.version()),
-                    TripEndedEvent.Outcome.CANCELLED);
+            publishEnded(t.withDriver(driverId), TripEndedEvent.Outcome.CANCELLED);
             return;
         }
         try {

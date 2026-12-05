@@ -1,10 +1,12 @@
 {
-  "name": "ride-platform-frontend",
+  "name": "safar-web",
   "private": true,
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "concurrently -k -n web,sim -c yellow,gray \"vite\" \"node sim/fleet.mjs\"",
+    "dev:web": "vite",
+    "sim": "node sim/fleet.mjs",
     "build": "tsc -b && vite build",
     "preview": "vite preview"
   },
@@ -12,8 +14,7 @@
     "leaflet": "1.9.4",
     "react": "18.3.1",
     "react-dom": "18.3.1",
-    "react-leaflet": "4.2.1",
-    "react-router-dom": "6.28.0"
+    "react-leaflet": "4.2.1"
   },
   "devDependencies": {
     "@types/leaflet": "1.9.14",
@@ -21,6 +22,7 @@
     "@types/react-dom": "18.3.1",
     "@vitejs/plugin-react": "4.3.3",
     "typescript": "5.6.3",
-    "vite": "5.4.11"
+    "vite": "5.4.11",
+    "concurrently": "9.1.0"
   }
 }

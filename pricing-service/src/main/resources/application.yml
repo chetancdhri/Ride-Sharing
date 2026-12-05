@@ -20,12 +20,15 @@ spring:
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
 
 pricing:
-  currency: USD
+  currency: INR
   quote-ttl: 2m
   road-factor: 1.3
+  # Indian city tariffs (illustrative, Bengaluru-like). Fares are rounded to whole rupees.
   rates:
-    CAR:  { base-fare: 2.50, per-km: 1.20, per-minute: 0.25, minimum-fare: 6.00, avg-speed-kmh: 28 }
-    BIKE: { base-fare: 1.50, per-km: 0.60, per-minute: 0.10, minimum-fare: 3.00, avg-speed-kmh: 20 }
+    BIKE:  { base-fare: 20, per-km: 7,  per-minute: 1.0, minimum-fare: 30,  avg-speed-kmh: 24 }
+    AUTO:  { base-fare: 30, per-km: 15, per-minute: 1.5, minimum-fare: 40,  avg-speed-kmh: 20 }
+    CAB:   { base-fare: 50, per-km: 14, per-minute: 2.0, minimum-fare: 100, avg-speed-kmh: 22 }
+    SEDAN: { base-fare: 70, per-km: 18, per-minute: 2.5, minimum-fare: 140, avg-speed-kmh: 22 }
   surge:
     zone-precision: 5
     demand-window: 5m

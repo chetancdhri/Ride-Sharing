@@ -1,12 +1,15 @@
-# Ride-Sharing / Food-Delivery Platform
+# Safar: Indian ride-hailing platform
 
-A full-stack ride-hailing and food-delivery platform.
+A full-stack ride-hailing platform built for Indian cities (demo city: Bengaluru). Travellers book a **Bike taxi,
+Auto, Mini or Prime Sedan**, see fares in **₹**, share a **4-digit ride OTP** with the driver, and pay by **Cash or UPI**.
+Drivers (partners) have their own app, with duty on/off, OTP-gated ride start and "collect cash" at the drop.
 - **Backend:** four Spring Boot 3 / Java 21 microservices. They use Redis GEO for driver geo-indexing,
   gRPC and REST for synchronous calls, Kafka for events, and Resilience4j to keep working when a dependency fails.
-- **Frontend:** a React + TypeScript web app with three views (rider, driver, operations) and a built-in fleet simulator.
+- **Frontend:** three separate React + TypeScript portals: the **traveller app** (`/`), the **partner app for drivers**
+  (`/driver/`) and an **admin console** (`/admin/`). A Node fleet simulator stands in for 21 driver phones.
 
 ```
-        web app (React): rider view · driver view · ops dashboard · fleet simulator
+   traveller app (/) · partner app (/driver/) · admin (/admin/) · fleet simulator (sim/fleet.mjs)
               nginx / Vite route /api/v1/trips, /drivers, /pricing and /svc/<name>/actuator
                            │ REST                                     │ REST (location pings, status)
                            ▼                                          ▼
@@ -35,22 +38,39 @@ A full-stack ride-hailing and food-delivery platform.
 | **trip-service** | Trip/order lifecycle (rider-facing API) | REST to pricing. Publishes `ride.requested`, `trip.ended`. Consumes match results |
 | **common** | `location.proto`, event records, topic names, geohash, shared Kafka error handling | — |
 
-Rides and deliveries use the same pipeline. A `DELIVERY` trip's pickup is the restaurant, its
-dropoff is the customer, and it defaults to a `BIKE` courier. Vehicle types have separate geo
-indexes and separate surge zones, because cars can't absorb courier demand.
+Vehicle types (`BIKE`, `AUTO`, `CAB` = Mini, `SEDAN` = Prime Sedan) have separate geo indexes and separate
+peak-pricing zones, because an auto shortage near MG Road says nothing about cab supply there.
 
-## Web app (`frontend/`)
+| Type | Base | Per km | Per min | Minimum |
+|---|---|---|---|---|
+| Bike | ₹20 | ₹7 | ₹1 | ₹30 |
+| Auto | ₹30 | ₹15 | ₹1.5 | ₹40 |
+| Mini | ₹50 | ₹14 | ₹2 | ₹100 |
+| Prime Sedan | ₹70 | ₹18 | ₹2.5 | ₹140 |
 
-| View | What you can do |
-|---|---|
-| **Ride & order** (`/`) | Pick pickup and destination on the map (or from presets) and get a live quote with a surge badge. Request a ride (car) or place a food order (bike courier). Watch the timeline and the driver's live position until arrival. Cancel, and see recent trips. A fallback fare is flagged as *estimated*. |
-| **Drive** (`/driver`) | Choose any driver or put a new one online, go online or offline, and click the map to move. See the current job and start, complete or cancel it. Shows earnings. |
-| **Operations** (`/ops`) | KPI tiles; health of all 4 services and live **circuit-breaker** state (closed, half-open or open, with failure rate and short-circuited calls). A map of every driver by status and a **surge heatmap** by geohash zone, with tables of zones, trips and drivers. Fleet-simulator controls and a **demand-spike** button. |
+Fares are rounded to whole rupees and multiplied by the zone's peak-pricing factor (up to 3×). Tariffs live in
+`pricing-service/src/main/resources/application.yml`.
 
-**Fleet simulator.** The browser stands in for the driver apps. Every 2s it pings each simulated driver's
-location through the public API, and idle drivers cruise around. On autopilot, assigned drivers drive to the
-pickup, start the trip, drive to the drop-off and complete it, with time compressed so a trip takes about 30s.
-That makes the whole platform observable without any phones. It is on by default, and you can toggle it in the top bar.
+**Ride OTP.** Booking generates a random 4-digit OTP that only the traveller sees. The driver's view of the trip
+never contains it (`otp: null`), and `POST /trips/{id}/start` needs it: a wrong OTP gets **422**, so a ride can't
+be started by the wrong vehicle or without the rider present.
+
+## Web portals (`frontend/`)
+
+Three separate apps built from one Vite multi-page project, sharing only the API client and map helpers in `src/shared/`.
+
+| Portal | URL | What it does |
+|---|---|---|
+| **Safar, traveller app** | `/` | "Where to?" pickup and drop from popular Bengaluru places, or tap the map. Every ride option (Bike, Auto, Mini, Prime Sedan) with its ₹ fare, how many minutes away the nearest driver is, and a *Peak* tag. Pay by UPI or Cash. While searching it animates; once assigned it shows the **OTP**, the driver's name, ★ rating and **number plate**, and the vehicle moving on the map. At the end it shows what to pay. Ride history. |
+| **Safar Partner, driver app** | `/driver/` | Mobile-first, dark. Sign up with name, +91 mobile number, vehicle type and registration (e.g. `KA 05 AB 4321`). Go **on duty / off duty**; the app sends GPS every 8 s (tap the map to move, as a demo). A new ride shows pickup, drop, fare and payment. *Reached pickup* → enter the rider's **OTP** → *Start ride* → *Reached drop* → *End ride* → **"Collect cash ₹123"** or **"Paid via UPI"**. Today's earnings, rides and rating. |
+| **Safar Admin** | `/admin/` | Drivers online per vehicle type, rides in progress, completed rides and gross fares in ₹, peak pricing. Health of all 4 services and live **circuit-breaker** state. A live map of Bengaluru per vehicle type with a **peak-pricing heatmap** by geohash zone, a **demand spike** load test, and tables of zones, rides and drivers. |
+
+**Fleet simulator** (`frontend/sim/fleet.mjs`). A small Node script that stands in for 21 driver phones (8 autos,
+5 bikes, 5 Minis, 3 sedans) with Indian names and KA plates. Every 2 s it sends each driver's GPS ping through
+the public API, and idle drivers cruise around central Bengaluru. Drivers given a ride drive to the pickup, get the
+OTP from the rider, start the ride, drive to the drop and end it, with time compressed so a ride takes about a
+minute. `npm run dev` starts it with the web server; `docker compose` runs it as the `simulator` service. On
+Ctrl-C it takes its drivers off duty. Set `FLEET="AUTO=8,BIKE=5,CAB=5,SEDAN=3"` to change the fleet.
 
 Map: Leaflet with CARTO/OpenStreetMap tiles; a plain grid shows if tiles can't load. To use your own CARTO key
 (Voyager style), put `VITE_CARTO_API_KEY=...` in `frontend/.env.local` (git-ignored; see `.env.example`), or
@@ -73,16 +93,16 @@ surge uses a single-hue sequential ramp with a legend.
 ## Geo-indexing (location-service)
 
 ```
-drivers:geo:{CAR|BIKE}  GEO set — AVAILABLE drivers only, so searches skip busy ones
+drivers:geo:{BIKE|AUTO|CAB|SEDAN}  GEO set — AVAILABLE drivers only, so searches skip busy ones
 drivers:heartbeat       ZSET driverId → last ping; a scheduled job evicts drivers silent > 60s
-driver:{id}             HASH status, vehicleType, lat, lon, rating, lastSeen, currentTrip  (source of truth)
+driver:{id}             HASH status, vehicleType, lat, lon, rating, name, vehicleNumber, lastSeen, currentTrip
 trip-ended:{tripId}     tombstone, so a late ride.matched for a finished trip is ignored
 ```
 `GEOSEARCH … BYRADIUS … ASC COUNT n` over-fetches, then re-checks status and heartbeat against the hash.
 So the GEO set only speeds up the search. If it briefly disagrees with the hash during a race,
 it can never return a busy or stale driver.
 
-## Surge pricing (pricing-service)
+## Peak (surge) pricing (pricing-service)
 
 - **Zone** = `vehicleType : geohash(pickup, precision 5)` (≈ 5 km cells).
 - **Demand** = `ride.requested` events in the last 5 min. **Supply** = distinct AVAILABLE drivers that pinged in the
@@ -101,7 +121,7 @@ it can never return a busy or stale driver.
 | Transient failure | `@Retry` with exponential back-off + jitter. Only for `UNAVAILABLE`/`DEADLINE_EXCEEDED`/5xx/IO errors (`GrpcTransientFailure` predicate) |
 | Sick dependency | `@CircuitBreaker` (count-based for gRPC, time-based for REST). Opens at 50% failures or 80% slow calls. Half-open probes after 10–15 s |
 | Caller bugs | `INVALID_ARGUMENT` / 4xx are **not retried, not counted** by the breaker, and not hidden by a fallback |
-| Pricing down | Fallback: local flat-rate fare, surge 1.0, `estimated: true`. Booking keeps working |
+| Pricing down | Fallback: local ₹ tariff per vehicle type, surge 1.0, `estimated: true`. Booking keeps working |
 | Location down | Matching publishes `ride.match-failed{LOCATION_SERVICE_UNAVAILABLE}`, so the rider gets an answer instead of a hung trip |
 | Breaker health | Shown in `/actuator/health`, with `allow-health-indicator-to-fail: false` so an open breaker doesn't get the pod restarted |
 | Poison messages | `DefaultErrorHandler`: exponential retries, then `<topic>.DLT`. Malformed JSON goes straight to the DLT |
@@ -122,45 +142,63 @@ it can never return a busy or stale driver.
 
 ## Running
 
-**Docker** (recommended):
+### Option A: Docker
 ```bash
 docker compose up --build
-open http://localhost:3000      # web app
-./scripts/demo.sh               # optional API walkthrough, needs curl + jq
+open http://localhost:3000          # traveller app
+open http://localhost:3000/driver/  # partner (driver) app
+open http://localhost:3000/admin/   # admin console
+./scripts/demo.sh                   # optional API walkthrough, needs curl + jq
 ```
 
-**Locally** (Redis on 6379 and Kafka on 9092 already running):
+### Option B: Mac without Docker (Homebrew)
 ```bash
-mvn install
-for s in location pricing matching trip; do java -jar $s-service/target/$s-service-1.0.0-SNAPSHOT.jar & done
-cd frontend && npm install && npm run dev      # http://localhost:5173
-```
+brew install openjdk@21 maven node redis kafka jq
+brew services start redis
+brew services start kafka           # KRaft broker on localhost:9092
 
-`mvn test` runs 37 tests. `DriverGeoRepositoryRedisTest` needs a Redis at `REDIS_HOST:REDIS_PORT`
+mvn install                         # builds everything, runs the tests
+for s in location pricing matching trip; do
+  java -jar $s-service/target/$s-service-1.0.0-SNAPSHOT.jar > /tmp/$s.log 2>&1 &
+done
+
+cd frontend && npm install && npm run dev   # web server + fleet simulator
+```
+Then open <http://localhost:5173/> (traveller), <http://localhost:5173/driver/> (partner) and
+<http://localhost:5173/admin/> (admin). Use two browser windows, or one normal and one private, to be the traveller
+and the driver at the same time. `npm run dev:web` starts the web server without the simulator.
+
+Stop the services with `kill $(jobs -p)` (or `pkill -f service-1.0.0-SNAPSHOT.jar`).
+
+`mvn test` runs 40 tests. `DriverGeoRepositoryRedisTest` needs a Redis at `REDIS_HOST:REDIS_PORT`
 (it uses database 15) and is skipped if none is reachable.
 
 ### API sketch
 
 ```bash
-# Driver app
-PUT  :8081/api/v1/drivers/{id}/location   {"latitude":12.976,"longitude":77.607,"vehicleType":"CAR","rating":4.8}
+# Partner (driver) app
+PUT  :8081/api/v1/drivers/{id}/location   {"latitude":12.976,"longitude":77.607,"vehicleType":"AUTO","rating":4.8,
+                                           "name":"Ramesh Kumar","vehicleNumber":"KA 01 AB 1234"}
 PUT  :8081/api/v1/drivers/{id}/status     {"status":"OFFLINE"}
 GET  :8081/api/v1/drivers                 GET :8081/api/v1/drivers/{id}
-GET  :8081/api/v1/drivers/nearby?lat=..&lon=..&radiusKm=3&vehicleType=CAR
-grpcurl -plaintext -d '{"latitude":12.975,"longitude":77.606,"radius_km":3,"limit":5,"vehicle_type":"CAR"}' \
+GET  :8081/api/v1/drivers/nearby?lat=..&lon=..&radiusKm=3&vehicleType=AUTO
+grpcurl -plaintext -d '{"latitude":12.975,"longitude":77.606,"radius_km":3,"limit":5,"vehicle_type":"AUTO"}' \
         localhost:9090 rideshare.location.v1.LocationService/FindNearbyDrivers
 
 # Pricing
-GET  :8082/api/v1/pricing/quote?pickupLat=..&pickupLon=..&dropoffLat=..&dropoffLon=..&vehicleType=CAR
-GET  :8082/api/v1/pricing/surge?lat=..&lon=..&vehicleType=CAR
+GET  :8082/api/v1/pricing/quote?pickupLat=..&pickupLon=..&dropoffLat=..&dropoffLon=..&vehicleType=AUTO
+GET  :8082/api/v1/pricing/surge?lat=..&lon=..&vehicleType=AUTO
 GET  :8082/api/v1/pricing/zones           # active zones: demand, supply, multiplier
 
-# Rider / customer
-POST :8080/api/v1/trips  {"riderId":"r1","type":"RIDE|DELIVERY","pickup":{"lat":..,"lon":..},"dropoff":{"lat":..,"lon":..}}
-GET  :8080/api/v1/trips/{id}             GET :8080/api/v1/trips?riderId=..&driverId=..&active=true
-POST :8080/api/v1/trips/{id}/start | complete | cancel
+# Traveller app
+POST :8080/api/v1/trips  {"riderId":"r1","vehicleType":"AUTO","paymentMethod":"UPI",
+                          "pickup":{"lat":..,"lon":..,"label":"MG Road"},"dropoff":{"lat":..,"lon":..}}
+GET  :8080/api/v1/trips/{id}             # includes the OTP (traveller's view)
+GET  :8080/api/v1/trips?riderId=..&driverId=..&active=true   # with driverId the OTP is hidden
+POST :8080/api/v1/trips/{id}/start       {"otp":"4722"}      # 422 on a wrong OTP
+POST :8080/api/v1/trips/{id}/complete | cancel
 
-# Ops
+# Admin
 GET  :8080/actuator/circuitbreakers     GET :8083/actuator/circuitbreakerevents
 ```
 

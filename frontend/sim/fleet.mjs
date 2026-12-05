@@ -1,0 +1,177 @@
+#!/usr/bin/env node
+// Fleet simulator: stands in for the driver phones so the platform has live supply.
+// Every tick it sends each simulated driver's GPS ping (exactly what the Partner app does). Drivers who
+// get a ride drive to the pickup, take the OTP from the rider, drive to the drop and end the ride, all
+// through the same public APIs a real driver uses. Time is compressed: a ride takes about a minute.
+//
+//   node sim/fleet.mjs                    (TRIP_URL / LOCATION_URL override the service addresses)
+//   FLEET="AUTO=8,BIKE=5,CAB=5,SEDAN=3" node sim/fleet.mjs
+
+const TRIP = process.env.TRIP_URL ?? 'http://localhost:8080';
+const LOCATION = process.env.LOCATION_URL ?? 'http://localhost:8081';
+const TICK_MS = Number(process.env.TICK_MS ?? 2000);
+const FLEET = Object.fromEntries((process.env.FLEET ?? 'AUTO=8,BIKE=5,CAB=5,SEDAN=3')
+  .split(',').map((kv) => kv.split('=')).map(([k, v]) => [k.trim(), Number(v)]));
+
+const CENTER = { lat: 12.9716, lon: 77.5946 }; // Bengaluru
+const SPEED_KM_PER_TICK = 0.2;
+const WANDER_KM_PER_TICK = 0.03;
+const WANDER_RADIUS_KM = 5;
+const BOARDING_TICKS = 3; // rider walks up and reads out the OTP
+const ALIGHT_TICKS = 2;   // rider pays and gets out
+
+const FIRST = ['Ramesh', 'Suresh', 'Manjunath', 'Venkatesh', 'Raju', 'Mahesh', 'Prakash', 'Nagaraj', 'Shivakumar',
+  'Imran', 'Salim', 'Anil', 'Ravi', 'Kiran', 'Basavaraj', 'Lokesh', 'Arjun', 'Naveen', 'Santosh', 'Harish',
+  'Mohammed', 'Sathish', 'Girish', 'Deepak'];
+const LAST = ['Kumar', 'Gowda', 'Reddy', 'Naik', 'Shetty', 'Rao', 'Pasha', 'Khan', 'Murthy', 'Hegde', 'S', 'M'];
+const RTO = ['01', '02', '03', '04', '05', '41', '50', '51', '53'];
+const LETTERS = 'ABCDEFGHJKMNPRSTUVWXYZ';
+
+// Deterministic per-driver randomness so a restart keeps the same names and plates.
+function seeded(seed) {
+  let x = 0;
+  for (const c of seed) x = (x * 31 + c.charCodeAt(0)) >>> 0;
+  return () => ((x = (x * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+}
+
+function makeDriver(type, n) {
+  const id = `sim-${type.toLowerCase()}-${String(n).padStart(2, '0')}`;
+  const r = seeded(id);
+  const pick = (arr) => arr[Math.floor(r() * arr.length)];
+  const start = offset(CENTER, 0.3 + r() * 4, r() * 360);
+  return {
+    id, type, ...start, heading: r() * 360,
+    name: `${pick(FIRST)} ${pick(LAST)}`,
+    vehicleNumber: `KA ${pick(RTO)} ${pick(LETTERS)}${pick(LETTERS)} ${String(1000 + Math.floor(r() * 9000))}`,
+    rating: Math.round((4.3 + r() * 0.7) * 10) / 10,
+    waited: 0,
+  };
+}
+
+const drivers = Object.entries(FLEET).flatMap(([type, count]) =>
+  Array.from({ length: count }, (_, i) => makeDriver(type, i + 1)));
+
+// ---- geo
+function haversineKm(a, b) {
+  const rad = (d) => (d * Math.PI) / 180;
+  const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2 +
+    Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lon - a.lon) / 2) ** 2;
+  return 2 * 6371.0088 * Math.asin(Math.sqrt(h));
+}
+function offset(p, km, bearingDeg) {
+  const b = (bearingDeg * Math.PI) / 180;
+  return {
+    lat: p.lat + (km * Math.cos(b)) / 110.574,
+    lon: p.lon + (km * Math.sin(b)) / (111.32 * Math.cos((p.lat * Math.PI) / 180)),
+  };
+}
+function stepTowards(from, to, km) {
+  const d = haversineKm(from, to);
+  if (d <= km) return { lat: to.lat, lon: to.lon };
+  const f = km / d;
+  return { lat: from.lat + (to.lat - from.lat) * f, lon: from.lon + (to.lon - from.lon) * f };
+}
+
+// ---- http
+async function call(method, url, body) {
+  const res = await fetch(url, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(4000),
+  });
+  if (!res.ok) throw new Error(`${method} ${url} -> ${res.status} ${await res.text()}`);
+  const text = await res.text();
+  return text ? JSON.parse(text) : undefined;
+}
+const ping = (d) => call('PUT', `${LOCATION}/api/v1/drivers/${d.id}/location`, {
+  latitude: d.lat, longitude: d.lon, vehicleType: d.type, rating: d.rating, name: d.name, vehicleNumber: d.vehicleNumber,
+});
+
+// ---- simulation
+let tick = 0;
+let rides = 0;
+let lastError = '';
+
+async function step() {
+  tick++;
+  const active = await call('GET', `${TRIP}/api/v1/trips?active=true&limit=200`);
+  const byDriver = new Map(active.filter((t) => t.driverId).map((t) => [t.driverId, t]));
+  const work = [];
+
+  for (const d of drivers) {
+    const trip = byDriver.get(d.id);
+    if (!trip) {
+      d.waited = 0;
+      d.heading += (Math.random() - 0.5) * 50;
+      if (haversineKm(d, CENTER) > WANDER_RADIUS_KM) {
+        d.heading = (Math.atan2(CENTER.lon - d.lon, CENTER.lat - d.lat) * 180) / Math.PI;
+      }
+      Object.assign(d, offset(d, WANDER_KM_PER_TICK, d.heading));
+    } else if (trip.status === 'DRIVER_ASSIGNED') {
+      Object.assign(d, stepTowards(d, trip.pickup, SPEED_KM_PER_TICK));
+      if (haversineKm(d, trip.pickup) < 0.01 && ++d.waited > BOARDING_TICKS) {
+        d.waited = 0;
+        // The rider reads the OTP out from their app (here: fetched from the rider-facing endpoint).
+        work.push(call('GET', `${TRIP}/api/v1/trips/${trip.id}`)
+          .then((t) => call('POST', `${TRIP}/api/v1/trips/${trip.id}/start`, { otp: t.otp })));
+      }
+    } else if (trip.status === 'IN_PROGRESS') {
+      Object.assign(d, stepTowards(d, trip.dropoff, SPEED_KM_PER_TICK));
+      if (haversineKm(d, trip.dropoff) < 0.01 && ++d.waited > ALIGHT_TICKS) {
+        d.waited = 0;
+        rides++;
+        work.push(call('POST', `${TRIP}/api/v1/trips/${trip.id}/complete`));
+      }
+    }
+    work.push(ping(d));
+  }
+  const failed = (await Promise.allSettled(work)).filter((r) => r.status === 'rejected');
+  lastError = failed.length ? String(failed[0].reason?.message ?? failed[0].reason) : '';
+  if (tick % 15 === 0 || failed.length) {
+    const busy = byDriver.size;
+    console.log(`[sim] tick ${tick} · ${drivers.length} drivers · ${busy} on a ride · ${rides} rides completed`
+      + (lastError ? ` · error: ${lastError}` : ''));
+  }
+}
+
+async function waitForBackend() {
+  for (let i = 0; ; i++) {
+    try {
+      await call('GET', `${TRIP}/api/v1/trips?limit=1`);
+      await call('GET', `${LOCATION}/api/v1/drivers`);
+      return;
+    } catch {
+      if (i % 5 === 0) console.log(`[sim] waiting for trip-service (${TRIP}) and location-service (${LOCATION})...`);
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  }
+}
+
+let stopping = false;
+async function shutdown() {
+  if (stopping) process.exit(1);
+  stopping = true;
+  console.log('[sim] taking fleet off duty...');
+  await Promise.allSettled(drivers.map((d) => call('PUT', `${LOCATION}/api/v1/drivers/${d.id}/status`, { status: 'OFFLINE' })));
+  process.exit(0);
+}
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
+
+await waitForBackend();
+console.log(`[sim] ${drivers.length} drivers on duty around Bengaluru (${Object.entries(FLEET).map(([k, v]) => `${v} ${k}`).join(', ')})`);
+// Drivers that went off duty when the simulator last stopped come back on duty.
+await Promise.allSettled(drivers.map(async (d) => {
+  await ping(d);
+  const current = await call('GET', `${LOCATION}/api/v1/drivers/${d.id}`).catch(() => null);
+  // Only OFFLINE drivers are brought back: one still BUSY on a ride must not be offered new rides.
+  if (current?.status === 'OFFLINE') {
+    await call('PUT', `${LOCATION}/api/v1/drivers/${d.id}/status`, { status: 'AVAILABLE' }).catch(() => {});
+  }
+}));
+for (;;) {
+  const started = Date.now();
+  try { await step(); } catch (e) { console.log(`[sim] tick failed: ${e.message}`); }
+  await new Promise((r) => setTimeout(r, Math.max(0, TICK_MS - (Date.now() - started))));
+}

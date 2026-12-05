@@ -1,0 +1,339 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Marker, Polyline, Tooltip } from 'react-leaflet';
+import { api, type GeoPoint, type NearbyDriver, type PaymentMethod, type Quote, type Trip, type VehicleType } from '../shared/api';
+import { FitTo, MapBase, MapClick } from '../shared/MapBase';
+import { driverIcon, stopIcon } from '../shared/icons';
+import { STATUS } from '../shared/colors';
+import { CITY, PLACES, etaMinutes, fmtDate, fmtKm, fmtMoney, fmtTime, haversineKm, placeName } from '../shared/geo';
+import { useLocalStorage, usePoll } from '../shared/hooks';
+import { NumberPlate, VEHICLES, VehicleArt, vehicle } from '../shared/vehicles';
+
+type Field = 'pickup' | 'drop';
+const TERMINAL = ['COMPLETED', 'CANCELLED', 'NO_DRIVER_FOUND'];
+
+export default function RiderApp() {
+  const [riderId] = useLocalStorage('safar.riderId', () => `rider-${Math.random().toString(36).slice(2, 8)}`);
+  const [pickup, setPickup] = useState<GeoPoint>(PLACES[0]);
+  const [drop, setDrop] = useState<GeoPoint | null>(PLACES[2]);
+  const [editing, setEditing] = useState<Field>('drop');
+  const [selected, setSelected] = useLocalStorage<VehicleType>('safar.vehicle', () => 'AUTO');
+  const [payment, setPayment] = useLocalStorage<PaymentMethod>('safar.payment', () => 'UPI');
+  const [tripId, setTripId] = useLocalStorage<string | null>('safar.activeTrip', () => null);
+  const [quotes, setQuotes] = useState<Partial<Record<VehicleType, Quote>>>({});
+  const [booking, setBooking] = useState(false);
+  const [error, setError] = useState<string>();
+
+  // Fares for every category at once, refreshed so peak pricing stays current.
+  useEffect(() => {
+    if (!drop || tripId) return;
+    let alive = true;
+    const load = async () => {
+      const entries = await Promise.all(VEHICLES.map(async (v) =>
+        [v.type, await api.quote(v.type, pickup, drop).catch(() => undefined)] as const));
+      if (alive) setQuotes(Object.fromEntries(entries.filter(([, q]) => q)));
+    };
+    load();
+    const id = setInterval(load, 10_000);
+    return () => { alive = false; clearInterval(id); };
+  }, [pickup, drop, tripId]);
+
+  const { data: nearby } = usePoll(async () => {
+    if (tripId) return {} as Record<VehicleType, NearbyDriver[]>;
+    const entries = await Promise.all(VEHICLES.map(async (v) =>
+      [v.type, await api.nearby(pickup, 5, v.type, 15).catch(() => [])] as const));
+    return Object.fromEntries(entries) as Record<VehicleType, NearbyDriver[]>;
+  }, 3000, [pickup.lat, pickup.lon, tripId]);
+
+  const { data: trip } = usePoll<Trip | null>(() => (tripId ? api.trip(tripId) : Promise.resolve(null)), 1000, [tripId]);
+  const { data: driver } = usePoll(() => (trip?.driverId ? api.driver(trip.driverId) : Promise.resolve(null)), 1500, [trip?.driverId]);
+  const { data: history } = usePoll(() => api.trips({ riderId, limit: 6 }), 5000, [riderId, trip?.status]);
+
+  const onMap = (p: GeoPoint) => {
+    if (tripId) return;
+    if (editing === 'pickup') { setPickup(p); setEditing('drop'); } else setDrop(p);
+  };
+
+  const book = async () => {
+    if (!drop) return;
+    setBooking(true);
+    setError(undefined);
+    try {
+      const t = await api.requestTrip({ riderId, vehicleType: selected, pickup, dropoff: drop, paymentMethod: payment });
+      setTripId(t.id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBooking(false);
+    }
+  };
+
+  const cancel = async () => {
+    if (!trip) return;
+    try { await api.tripAction(trip.id, 'cancel'); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+
+  const active = trip && !TERMINAL.includes(trip.status);
+  const shownPickup = trip?.pickup ?? pickup;
+  const shownDrop = trip?.dropoff ?? drop;
+  const driverPos = driver ? { lat: driver.latitude, lon: driver.longitude } : null;
+  const frameKey = useMemo(() => `${tripId}-${shownPickup.lat}-${shownDrop?.lat}`, [tripId, shownPickup, shownDrop]);
+  const selectedQuote = quotes[selected];
+
+  return (
+    <div className="r-app">
+      <header className="r-top">
+        <div className="r-brand"><span className="r-logo">S</span>Safar</div>
+        <div className="r-city">📍 {CITY}</div>
+        <a className="r-link" href="/driver/">Drive with Safar →</a>
+      </header>
+
+      <div className="r-body">
+        <aside className="r-panel">
+          {!tripId ? (
+            <section className="r-card">
+              <h1 className="r-title">Where to?</h1>
+              <div className="r-route">
+                <Stop kind="pickup" label="Pickup" value={pickup} active={editing === 'pickup'}
+                      onFocus={() => setEditing('pickup')} onPick={setPickup} />
+                <div className="r-route-line" />
+                <Stop kind="drop" label="Drop" value={drop} active={editing === 'drop'}
+                      onFocus={() => setEditing('drop')} onPick={setDrop} />
+              </div>
+              <p className="r-hint">Tap the map to set your {editing === 'pickup' ? 'pickup point' : 'drop location'}.</p>
+
+              {drop && (
+                <>
+                  <ul className="r-options">
+                    {VEHICLES.map((v) => {
+                      const q = quotes[v.type];
+                      const near = nearby?.[v.type] ?? [];
+                      const eta = near.length ? etaMinutes(near[0].distanceKm) : null;
+                      return (
+                        <li key={v.type} className={`r-option ${selected === v.type ? 'on' : ''} ${eta === null ? 'none' : ''}`}
+                            onClick={() => setSelected(v.type)}>
+                          <VehicleArt type={v.type} size={54} />
+                          <div className="r-option-main">
+                            <div className="r-option-name">{v.name} <span className="r-seats">👤 {v.seats}</span></div>
+                            <div className="r-option-sub">{eta === null ? 'No drivers nearby' : `${eta} min away · ${v.tagline}`}</div>
+                          </div>
+                          <div className="r-option-price">
+                            {q ? fmtMoney(q.totalFare) : '…'}
+                            {q && q.surgeMultiplier > 1 && <span className="r-peak" title="High demand right now">⚡ Peak {q.surgeMultiplier.toFixed(1)}×</span>}
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+
+                  <div className="r-pay">
+                    <span>Pay by</span>
+                    {(['UPI', 'CASH'] as PaymentMethod[]).map((m) => (
+                      <button key={m} className={payment === m ? 'on' : ''} onClick={() => setPayment(m)}>
+                        {m === 'UPI' ? '📱 UPI' : '💵 Cash'}
+                      </button>
+                    ))}
+                  </div>
+                  <button className="r-book" disabled={booking || !selectedQuote} onClick={book}>
+                    {booking ? 'Booking…' : `Book ${vehicle(selected).name}${selectedQuote ? ` · ${fmtMoney(selectedQuote.totalFare)}` : ''}`}
+                  </button>
+                  {selectedQuote && <p className="r-note">Includes taxes. {selectedQuote.distanceKm.toFixed(1)} km · about {selectedQuote.durationMinutes} min ride.</p>}
+                </>
+              )}
+              {error && <p className="error">{error}</p>}
+            </section>
+          ) : (
+            <section className="r-card">
+              {!trip ? <p className="muted">Loading your ride…</p> : (
+                <RideStatus trip={trip} driver={driver ?? null} driverPos={driverPos}
+                            onCancel={cancel} onDone={() => setTripId(null)} />
+              )}
+              {error && <p className="error">{error}</p>}
+            </section>
+          )}
+
+          <section className="r-card">
+            <h2 className="r-h2">Your rides</h2>
+            {!history?.length ? <p className="muted small">Your rides will show up here.</p> : (
+              <ul className="r-history">
+                {history.map((t) => (
+                  <li key={t.id} onClick={() => setTripId(t.id)}>
+                    <VehicleArt type={t.vehicleType} size={36} />
+                    <div className="r-h-main">
+                      <div>{placeName(t.dropoff)}</div>
+                      <div className="muted small">{fmtDate(t.createdAt)}, {fmtTime(t.createdAt)} · {vehicle(t.vehicleType).name}</div>
+                    </div>
+                    <div className="r-h-right">
+                      <div>{fmtMoney(t.fare.totalFare)}</div>
+                      <div className={`small r-h-status s-${t.status}`}>{statusWord(t.status)}</div>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </aside>
+
+        <div className={`r-map ${tripId ? '' : 'pickable'}`}>
+          <MapBase className={tripId ? '' : 'pickable'}>
+            <MapClick onClick={onMap} />
+            <FitTo frameKey={frameKey} points={[shownPickup, shownDrop].filter(Boolean) as GeoPoint[]} />
+            {!tripId && nearby?.[selected]?.map((d) => (
+              <Marker key={d.driverId} position={[d.latitude, d.longitude]} icon={driverIcon(selected, STATUS.good)}>
+                <Tooltip>{vehicle(selected).name} · {fmtKm(d.distanceKm)} away</Tooltip>
+              </Marker>
+            ))}
+            {shownDrop && (
+              <Polyline positions={[[shownPickup.lat, shownPickup.lon], [shownDrop.lat, shownDrop.lon]]}
+                        pathOptions={{ color: '#191919', weight: 4, opacity: 0.75, dashArray: '2 8', lineCap: 'round' }} />
+            )}
+            <Marker position={[shownPickup.lat, shownPickup.lon]} icon={stopIcon('pickup')}>
+              <Tooltip direction="top" permanent className="stop-label">{shortName(shownPickup)}</Tooltip>
+            </Marker>
+            {shownDrop && <Marker position={[shownDrop.lat, shownDrop.lon]} icon={stopIcon('drop')}>
+              <Tooltip direction="top" permanent className="stop-label">{shortName(shownDrop)}</Tooltip>
+            </Marker>}
+            {active && trip.status !== 'REQUESTED' && driver && driverPos && (
+              <Marker position={[driverPos.lat, driverPos.lon]} zIndexOffset={1000}
+                      icon={driverIcon(driver.vehicleType, '#191919', true)}>
+                <Tooltip>{driver.name ?? driver.driverId} · {driver.vehicleNumber}</Tooltip>
+              </Marker>
+            )}
+          </MapBase>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function RideStatus({ trip, driver, driverPos, onCancel, onDone }: {
+  trip: Trip; driver: import('../shared/api').DriverView | null; driverPos: GeoPoint | null;
+  onCancel: () => void; onDone: () => void;
+}) {
+  const v = vehicle(trip.vehicleType);
+  const toPickup = driverPos ? haversineKm(driverPos, trip.pickup) : null;
+  const toDrop = driverPos ? haversineKm(driverPos, trip.dropoff) : null;
+  const pay = trip.paymentMethod === 'UPI' ? 'UPI' : 'cash';
+
+  if (trip.status === 'REQUESTED') {
+    return (
+      <div className="r-status">
+        <div className="r-searching"><span /><span /><span /></div>
+        <h2 className="r-big">Finding your {v.name}…</h2>
+        <p className="muted">Connecting you to the nearest {v.driverNoun.toLowerCase()}.</p>
+        <button className="r-secondary" onClick={onCancel}>Cancel ride</button>
+      </div>
+    );
+  }
+  if (trip.status === 'NO_DRIVER_FOUND') {
+    return (
+      <div className="r-status">
+        <h2 className="r-big">No {v.name} available right now</h2>
+        <p className="muted">{trip.failureReason === 'LOCATION_SERVICE_UNAVAILABLE'
+          ? 'We are having trouble reaching drivers. Please try again in a moment.'
+          : 'All drivers nearby are busy. Try again, or pick another ride type.'}</p>
+        <button className="r-book" onClick={onDone}>Try again</button>
+      </div>
+    );
+  }
+  if (trip.status === 'CANCELLED') {
+    return (
+      <div className="r-status">
+        <h2 className="r-big">Ride cancelled</h2>
+        <p className="muted">No cancellation fee was charged.</p>
+        <button className="r-book" onClick={onDone}>Book a ride</button>
+      </div>
+    );
+  }
+  if (trip.status === 'COMPLETED') {
+    return (
+      <div className="r-status">
+        <div className="r-done">✓</div>
+        <h2 className="r-big">You have reached {placeName(trip.dropoff)}</h2>
+        <div className="r-paybox">
+          <span>{trip.paymentMethod === 'UPI' ? 'Pay via UPI' : 'Pay in cash'}</span>
+          <strong>{fmtMoney(trip.fare.totalFare)}</strong>
+        </div>
+        {driver && <p className="muted small">Ride with {driver.name ?? driver.driverId} · {driver.vehicleNumber}</p>}
+        <button className="r-book" onClick={onDone}>Book another ride</button>
+      </div>
+    );
+  }
+
+  const arrived = trip.status === 'DRIVER_ASSIGNED' && toPickup !== null && toPickup < 0.03;
+  return (
+    <div className="r-status">
+      <h2 className="r-big">
+        {trip.status === 'IN_PROGRESS'
+          ? `On the way to ${placeName(trip.dropoff)}`
+          : arrived ? `Your ${v.name} has arrived` : `${v.name} arriving in ${toPickup !== null ? etaMinutes(toPickup) : trip.pickupEtaMinutes ?? '?'} min`}
+      </h2>
+      <p className="muted small">
+        {trip.status === 'IN_PROGRESS'
+          ? `${toDrop !== null ? fmtKm(toDrop) : ''} to go · Pay ${fmtMoney(trip.fare.totalFare)} by ${pay} at drop`
+          : arrived ? 'Meet your driver at the pickup point.' : `${toPickup !== null ? fmtKm(toPickup) : ''} away`}
+      </p>
+
+      {trip.status === 'DRIVER_ASSIGNED' && trip.otp && (
+        <div className="r-otp">
+          <span>Share OTP with driver</span>
+          <div className="r-otp-digits">{trip.otp.split('').map((d, i) => <b key={i}>{d}</b>)}</div>
+        </div>
+      )}
+
+      {driver && (
+        <div className="r-driver">
+          <div className="r-avatar">{(driver.name ?? 'D').slice(0, 1)}</div>
+          <div className="r-driver-main">
+            <div className="r-driver-name">{driver.name ?? driver.driverId} <span className="r-star">★ {driver.rating.toFixed(1)}</span></div>
+            <div className="muted small">{v.name}</div>
+          </div>
+          <NumberPlate number={driver.vehicleNumber} />
+        </div>
+      )}
+
+      <dl className="r-kv">
+        <dt>Fare</dt>
+        <dd>{fmtMoney(trip.fare.totalFare)} · {trip.paymentMethod === 'UPI' ? 'UPI' : 'Cash'}
+          {trip.fare.surgeMultiplier > 1 && <span className="muted"> (peak {trip.fare.surgeMultiplier.toFixed(1)}×)</span>}
+          {trip.fare.estimated && <div className="r-warn">Estimated fare: live pricing was unavailable.</div>}
+        </dd>
+        <dt>Pickup</dt><dd>{placeName(trip.pickup)}</dd>
+        <dt>Drop</dt><dd>{placeName(trip.dropoff)}</dd>
+      </dl>
+      {trip.status === 'DRIVER_ASSIGNED' && <button className="r-secondary" onClick={onCancel}>Cancel ride</button>}
+      {trip.status === 'IN_PROGRESS' && <p className="r-safety">🛡️ Share ride details with family · SOS 112</p>}
+    </div>
+  );
+}
+
+function Stop({ kind, label, value, active, onFocus, onPick }: {
+  kind: 'pickup' | 'drop'; label: string; value: GeoPoint | null; active: boolean;
+  onFocus: () => void; onPick: (p: GeoPoint) => void;
+}) {
+  const known = value && PLACES.find((p) => p.lat === value.lat && p.lon === value.lon);
+  return (
+    <div className={`r-stop ${active ? 'on' : ''}`} onClick={onFocus}>
+      <span className={`r-stop-dot ${kind}`} />
+      <div className="r-stop-body">
+        <label>{label}</label>
+        <select value={known?.label ?? ''} onChange={(e) => {
+          const p = PLACES.find((x) => x.label === e.target.value);
+          if (p) onPick(p);
+        }}>
+          <option value="" disabled hidden={!!known}>{known ? 'Choose a place' : value ? placeName(value) : 'Search or tap on map'}</option>
+          {PLACES.map((p) => <option key={p.label!} value={p.label!}>{p.label}</option>)}
+        </select>
+      </div>
+    </div>
+  );
+}
+
+const shortName = (p: GeoPoint) => {
+  const n = placeName(p);
+  return n.length > 28 ? `${n.slice(0, 26)}…` : n;
+};
+
+function statusWord(s: Trip['status']) {
+  return { REQUESTED: 'Searching', DRIVER_ASSIGNED: 'Driver coming', IN_PROGRESS: 'On ride', COMPLETED: 'Completed',
+    CANCELLED: 'Cancelled', NO_DRIVER_FOUND: 'No driver' }[s];
+}

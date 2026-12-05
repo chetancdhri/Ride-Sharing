@@ -1,12 +1,12 @@
 // Typed client for the four services. Paths are relative: the dev server / nginx routes each prefix.
 
-export type VehicleType = 'CAR' | 'BIKE';
-export type TripType = 'RIDE' | 'DELIVERY';
+export type VehicleType = 'BIKE' | 'AUTO' | 'CAB' | 'SEDAN';
+export type PaymentMethod = 'CASH' | 'UPI';
 export type TripStatus =
   | 'REQUESTED' | 'DRIVER_ASSIGNED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED' | 'NO_DRIVER_FOUND';
 export type DriverStatus = 'AVAILABLE' | 'BUSY' | 'OFFLINE';
 
-export interface GeoPoint { lat: number; lon: number }
+export interface GeoPoint { lat: number; lon: number; label?: string | null }
 
 export interface FareQuote {
   totalFare: number; currency: string; surgeMultiplier: number;
@@ -14,8 +14,11 @@ export interface FareQuote {
 }
 
 export interface Trip {
-  id: string; riderId: string; type: TripType; vehicleType: VehicleType;
+  id: string; riderId: string; vehicleType: VehicleType;
   pickup: GeoPoint; dropoff: GeoPoint; status: TripStatus; fare: FareQuote;
+  paymentMethod: PaymentMethod;
+  /** Only present in the rider-facing view; the driver must ask the rider for it. */
+  otp: string | null;
   driverId: string | null; pickupEtaMinutes: number | null; failureReason: string | null;
   createdAt: string; updatedAt: string; version: number;
 }
@@ -29,6 +32,7 @@ export interface Quote {
 export interface DriverView {
   driverId: string; vehicleType: VehicleType; status: DriverStatus; latitude: number; longitude: number;
   rating: number; lastSeen: string; currentTrip: string | null; stale: boolean;
+  name: string | null; vehicleNumber: string | null;
 }
 
 export interface NearbyDriver {
@@ -80,21 +84,24 @@ export const api = {
     })}`),
   surgeZones: () => http<ZoneStats[]>('/api/v1/pricing/zones'),
 
-  requestTrip: (body: { riderId: string; type: TripType; vehicleType: VehicleType; pickup: GeoPoint; dropoff: GeoPoint }) =>
+  requestTrip: (body: { riderId: string; vehicleType: VehicleType; pickup: GeoPoint; dropoff: GeoPoint; paymentMethod: PaymentMethod }) =>
     http<Trip>('/api/v1/trips', { method: 'POST', body: JSON.stringify(body) }),
   trip: (id: string) => http<Trip>(`/api/v1/trips/${id}`),
   trips: (f: { riderId?: string; driverId?: string; active?: boolean; limit?: number } = {}) =>
     http<Trip[]>(`/api/v1/trips?${qs(f)}`),
-  tripAction: (id: string, action: 'start' | 'complete' | 'cancel') =>
+  tripAction: (id: string, action: 'complete' | 'cancel') =>
     http<Trip>(`/api/v1/trips/${id}/${action}`, { method: 'POST' }),
+  /** Driver enters the rider's 4-digit OTP; 422 if it is wrong. */
+  startTrip: (id: string, otp: string) =>
+    http<Trip>(`/api/v1/trips/${id}/start`, { method: 'POST', body: JSON.stringify({ otp }) }),
 
   drivers: () => http<DriverView[]>('/api/v1/drivers'),
   driver: (id: string) => http<DriverView>(`/api/v1/drivers/${encodeURIComponent(id)}`),
   nearby: (p: GeoPoint, radiusKm: number, type: VehicleType, limit = 30) =>
     http<NearbyDriver[]>(`/api/v1/drivers/nearby?${qs({ lat: p.lat, lon: p.lon, radiusKm, vehicleType: type, limit })}`),
-  ping: (id: string, p: GeoPoint, type: VehicleType, rating?: number) =>
+  ping: (id: string, p: GeoPoint, type: VehicleType, profile: { rating?: number; name?: string; vehicleNumber?: string } = {}) =>
     http<{ status: DriverStatus }>(`/api/v1/drivers/${encodeURIComponent(id)}/location`, {
-      method: 'PUT', body: JSON.stringify({ latitude: p.lat, longitude: p.lon, vehicleType: type, rating }),
+      method: 'PUT', body: JSON.stringify({ latitude: p.lat, longitude: p.lon, vehicleType: type, ...profile }),
     }),
   setStatus: (id: string, status: DriverStatus) =>
     http<void>(`/api/v1/drivers/${encodeURIComponent(id)}/status`, { method: 'PUT', body: JSON.stringify({ status }) }),

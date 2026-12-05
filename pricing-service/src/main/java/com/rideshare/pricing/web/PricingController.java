@@ -24,14 +24,14 @@ public class PricingController {
     @GetMapping("/quote")
     public QuoteService.Quote quote(@RequestParam double pickupLat, @RequestParam double pickupLon,
                                     @RequestParam double dropoffLat, @RequestParam double dropoffLon,
-                                    @RequestParam(defaultValue = "CAR") VehicleType vehicleType) {
+                                    @RequestParam(defaultValue = "AUTO") VehicleType vehicleType) {
         return quoteService.quote(vehicleType, pickupLat, pickupLon, dropoffLat, dropoffLon);
     }
 
     /** Lets rider apps show "prices are higher than usual" before requesting a quote. */
     @GetMapping("/surge")
     public Map<String, Object> surge(@RequestParam double lat, @RequestParam double lon,
-                                     @RequestParam(defaultValue = "CAR") VehicleType vehicleType) {
+                                     @RequestParam(defaultValue = "AUTO") VehicleType vehicleType) {
         String zone = surgeEngine.zoneOf(vehicleType, lat, lon);
         return Map.of("zone", zone, "surgeMultiplier", surgeEngine.currentMultiplier(zone));
     }

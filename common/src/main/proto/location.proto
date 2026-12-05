@@ -14,10 +14,13 @@ service LocationService {
   rpc FindNearbyDrivers(NearbyDriversRequest) returns (NearbyDriversResponse);
 }
 
+// Indian ride categories. Each has its own geo index and its own surge zones.
 enum VehicleType {
   VEHICLE_TYPE_UNSPECIFIED = 0;
-  CAR = 1;   // rides
-  BIKE = 2;  // food-delivery couriers
+  CAB = 1;    // hatchback "Mini", 4 seats
+  BIKE = 2;   // bike taxi, 1 seat
+  AUTO = 3;   // auto-rickshaw, 3 seats
+  SEDAN = 4;  // "Prime" sedan, 4 seats
 }
 
 message NearbyDriversRequest {

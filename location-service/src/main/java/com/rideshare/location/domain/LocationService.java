@@ -31,10 +31,11 @@ public class LocationService {
         this.clock = clock;
     }
 
-    public DriverStatus updateLocation(String driverId, VehicleType type, double lat, double lon, Double rating) {
+    public DriverStatus updateLocation(String driverId, VehicleType type, double lat, double lon, Double rating,
+                                       String name, String vehicleNumber) {
         GeoUtils.validate(lat, lon);
         requireIndexedType(type);
-        DriverStatus status = repository.updateLocation(driverId, type, lat, lon, rating);
+        DriverStatus status = repository.updateLocation(driverId, type, lat, lon, rating, name, vehicleNumber);
         publishLocation(driverId, type, status, lat, lon);
         return status;
     }
@@ -106,7 +107,7 @@ public class LocationService {
 
     private static void requireIndexedType(VehicleType type) {
         if (type == null || type == VehicleType.VEHICLE_TYPE_UNSPECIFIED || type == VehicleType.UNRECOGNIZED) {
-            throw new IllegalArgumentException("vehicleType must be CAR or BIKE");
+            throw new IllegalArgumentException("vehicleType must be one of " + DriverGeoRepository.indexedTypes());
         }
     }
 }

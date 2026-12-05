@@ -45,15 +45,14 @@ public class DriverGeoRepository {
      * ride.matched and trip.ended are different topics, so Kafka does not order them relative to each
      * other: after consumer lag or a rebalance, "ended" can be processed before "matched" for the same
      * trip. Both transitions are therefore guarded by trip identity and executed atomically in Redis.
-     * KEYS: driver hash, trip tombstone, geo:CAR, geo:BIKE. ARGV: driverId, tripId.
+     * KEYS: driver hash, trip tombstone, then one geo key per vehicle type. ARGV: driverId, tripId.
      * Returns 1 = applied, 0 = stale event ignored, -1 = unknown driver.
      */
     private static final DefaultRedisScript<Long> ASSIGN_TRIP = new DefaultRedisScript<>("""
             if redis.call('EXISTS', KEYS[2]) == 1 then return 0 end
             if redis.call('HEXISTS', KEYS[1], 'vehicleType') == 0 then return -1 end
             redis.call('HSET', KEYS[1], 'status', 'BUSY', 'currentTrip', ARGV[2])
-            redis.call('ZREM', KEYS[3], ARGV[1])
-            redis.call('ZREM', KEYS[4], ARGV[1])
+            for i = 3, #KEYS do redis.call('ZREM', KEYS[i], ARGV[1]) end
             return 1
             """, Long.class);
 
@@ -67,9 +66,10 @@ public class DriverGeoRepository {
             redis.call('HDEL', KEYS[1], 'currentTrip')
             redis.call('HSET', KEYS[1], 'status', 'AVAILABLE')
             if f[2] then
-              local geo = KEYS[3]
-              if f[1] == 'BIKE' then geo = KEYS[4] end
-              redis.call('GEOADD', geo, f[3], f[2], ARGV[1])
+              local wanted = 'drivers:geo:' .. f[1]
+              for i = 3, #KEYS do
+                if KEYS[i] == wanted then redis.call('GEOADD', KEYS[i], f[3], f[2], ARGV[1]) end
+              end
             end
             return 1
             """, Long.class);
@@ -96,6 +96,12 @@ public class DriverGeoRepository {
      * Records a location ping. Returns the driver's effective status (new drivers start AVAILABLE).
      */
     public DriverStatus updateLocation(String driverId, VehicleType type, double lat, double lon, Double rating) {
+        return updateLocation(driverId, type, lat, lon, rating, null, null);
+    }
+
+    /** Location ping; the driver app may also send its profile (name, registration number). */
+    public DriverStatus updateLocation(String driverId, VehicleType type, double lat, double lon, Double rating,
+                                       String name, String vehicleNumber) {
         long now = clock.millis();
         String key = driverKey(driverId);
         Map<String, String> fields = new java.util.HashMap<>(Map.of(
@@ -105,6 +111,12 @@ public class DriverGeoRepository {
                 "lastSeen", Long.toString(now)));
         if (rating != null) {
             fields.put("rating", Double.toString(rating));
+        }
+        if (name != null && !name.isBlank()) {
+            fields.put("name", name.trim());
+        }
+        if (vehicleNumber != null && !vehicleNumber.isBlank()) {
+            fields.put("vehicleNumber", vehicleNumber.trim().toUpperCase());
         }
         redis.opsForHash().putIfAbsent(key, "status", DriverStatus.AVAILABLE.name());
         redis.opsForHash().putIfAbsent(key, "rating", "5.0");
@@ -169,7 +181,8 @@ public class DriverGeoRepository {
                 DriverStatus.valueOf(h.getOrDefault("status", "AVAILABLE").toString()),
                 Double.parseDouble(h.get("lat").toString()), Double.parseDouble(h.get("lon").toString()),
                 Double.parseDouble(h.getOrDefault("rating", "5.0").toString()),
-                java.time.Instant.ofEpochMilli(lastSeen), (String) h.get("currentTrip"), stale));
+                java.time.Instant.ofEpochMilli(lastSeen), (String) h.get("currentTrip"), stale,
+                (String) h.get("name"), (String) h.get("vehicleNumber")));
     }
 
     /** Every known driver. Fine at demo scale; a real fleet would page through this or use a read model. */
@@ -204,7 +217,9 @@ public class DriverGeoRepository {
     }
 
     private static List<String> tripKeys(String driverId, String tripId) {
-        return List.of(driverKey(driverId), "trip-ended:" + tripId, geoKey(VehicleType.CAR), geoKey(VehicleType.BIKE));
+        List<String> keys = new ArrayList<>(List.of(driverKey(driverId), "trip-ended:" + tripId));
+        indexedTypes().forEach(t -> keys.add(geoKey(t)));
+        return keys;
     }
 
     private static TransitionResult toResult(Long code) {
@@ -260,7 +275,10 @@ public class DriverGeoRepository {
         return stale.size();
     }
 
-    private static List<VehicleType> indexedTypes() {
-        return List.of(VehicleType.CAR, VehicleType.BIKE);
+    /** Every real vehicle type (protobuf adds UNSPECIFIED and UNRECOGNIZED, which are never indexed). */
+    public static List<VehicleType> indexedTypes() {
+        return java.util.Arrays.stream(VehicleType.values())
+                .filter(t -> t != VehicleType.VEHICLE_TYPE_UNSPECIFIED && t != VehicleType.UNRECOGNIZED)
+                .toList();
     }
 }

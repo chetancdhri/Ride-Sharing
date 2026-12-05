@@ -51,7 +51,7 @@ class PricingClientResilienceTest {
                 Thread.currentThread().interrupt();
             }
             byte[] body = (statusToReturn == 200
-                    ? "{\"quoteId\":\"q1\",\"totalFare\":18.40,\"currency\":\"USD\",\"surgeMultiplier\":1.6,"
+                    ? "{\"quoteId\":\"q1\",\"totalFare\":184,\"currency\":\"INR\",\"surgeMultiplier\":1.6,"
                       + "\"distanceKm\":7.2,\"durationMinutes\":16}"
                     : "{}").getBytes(StandardCharsets.UTF_8);
             ex.getResponseHeaders().add("Content-Type", "application/json");
@@ -96,16 +96,16 @@ class PricingClientResilienceTest {
 
     @Test
     void usesLiveQuoteIncludingSurge() {
-        FareQuote q = client.quote(VehicleType.CAR, a, b);
+        FareQuote q = client.quote(VehicleType.AUTO, a, b);
         assertThat(q.estimated()).isFalse();
         assertThat(q.surgeMultiplier()).isEqualTo(1.6);
-        assertThat(q.totalFare()).isEqualByComparingTo("18.40");
+        assertThat(q.totalFare()).isEqualByComparingTo("184");
     }
 
     @Test
     void serverErrorIsRetriedOnceThenFallsBackToEstimate() {
         statusToReturn = 503;
-        FareQuote q = client.quote(VehicleType.CAR, a, b);
+        FareQuote q = client.quote(VehicleType.AUTO, a, b);
         assertThat(q.estimated()).isTrue();
         assertThat(q.surgeMultiplier()).isEqualTo(1.0);
         assertThat(hits).hasValue(2);
@@ -114,14 +114,14 @@ class PricingClientResilienceTest {
     @Test
     void readTimeoutFallsBack() {
         delayMs = 1_500; // read-timeout is 800ms
-        FareQuote q = client.quote(VehicleType.CAR, a, b);
+        FareQuote q = client.quote(VehicleType.AUTO, a, b);
         assertThat(q.estimated()).isTrue();
     }
 
     @Test
     void clientErrorPropagatesWithoutRetryOrBreakerImpact() {
         statusToReturn = 400;
-        assertThatThrownBy(() -> client.quote(VehicleType.CAR, a, b)).isInstanceOf(HttpClientErrorException.class);
+        assertThatThrownBy(() -> client.quote(VehicleType.AUTO, a, b)).isInstanceOf(HttpClientErrorException.class);
         assertThat(hits).hasValue(1);
         assertThat(registry.circuitBreaker("pricing").getMetrics().getNumberOfFailedCalls()).isZero();
     }
@@ -130,13 +130,13 @@ class PricingClientResilienceTest {
     void breakerOpensThenServesFallbackWithoutTouchingPricing() {
         statusToReturn = 500;
         for (int i = 0; i < 3; i++) { // 3 calls x 2 attempts = 6 failures >= minimum-number-of-calls (5)
-            client.quote(VehicleType.CAR, a, b);
+            client.quote(VehicleType.AUTO, a, b);
         }
         assertThat(registry.circuitBreaker("pricing").getState()).isEqualTo(CircuitBreaker.State.OPEN);
 
         int before = hits.get();
         statusToReturn = 200;
-        FareQuote q = client.quote(VehicleType.CAR, a, b);
+        FareQuote q = client.quote(VehicleType.AUTO, a, b);
         assertThat(q.estimated()).isTrue();
         assertThat(hits.get()).isEqualTo(before);
     }

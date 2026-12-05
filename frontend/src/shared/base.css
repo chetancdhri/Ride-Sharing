@@ -1,0 +1,45 @@
+/* Shared by all three portals; each portal layers its own theme on top. */
+* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif; font-size: 14px; line-height: 1.45; }
+h1, h2, h3 { margin: 0; }
+button { font: inherit; }
+
+.map { height: 100%; width: 100%; }
+/* Visible when tiles cannot load: a quiet grid instead of a grey void. */
+.leaflet-container {
+  background-color: #eef0ec;
+  background-image: linear-gradient(#e2e5df 1px, transparent 1px), linear-gradient(90deg, #e2e5df 1px, transparent 1px);
+  background-size: 40px 40px;
+  font: inherit;
+}
+.map.pickable { cursor: crosshair; }
+.veh { border-radius: 50%; display: grid; place-items: center; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .35); }
+.veh-hl { box-shadow: 0 0 0 5px rgba(246, 194, 28, .45), 0 2px 6px rgba(0, 0, 0, .4); }
+.veh-icon, .stop-icon { background: none; border: 0; }
+.leaflet-marker-icon.veh-icon { transition: transform 1.9s linear; }
+.stop { width: 22px; height: 22px; display: grid; place-items: center; border: 3px solid #fff; box-shadow: 0 1px 5px rgba(0, 0, 0, .4); }
+.stop span { width: 6px; height: 6px; background: #fff; }
+.stop-pickup { background: #12a150; border-radius: 50%; }
+.stop-pickup span { border-radius: 50%; }
+.stop-drop { background: #d93a2b; border-radius: 4px; }
+.leaflet-tooltip.zone-label { background: rgba(255, 255, 255, .88); border: 0; box-shadow: none; font-weight: 700; color: #191919; padding: 1px 6px; }
+.leaflet-tooltip.zone-label::before { display: none; }
+
+.pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; white-space: nowrap; }
+.pill-dot { width: 16px; height: 16px; border-radius: 50%; display: inline-grid; place-items: center; color: #fff; font-size: 9px; font-weight: 700; flex: none; }
+.legend { display: flex; gap: 12px; flex-wrap: wrap; }
+.legend-item { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+
+.segmented { display: inline-flex; background: rgba(0, 0, 0, .06); border-radius: 999px; padding: 3px; gap: 2px; }
+.segmented button { border: 0; background: none; padding: 6px 14px; border-radius: 999px; font-weight: 500; cursor: pointer; color: inherit; opacity: .7; }
+.segmented button.on { background: #fff; color: #191919; opacity: 1; box-shadow: 0 1px 2px rgba(0, 0, 0, .12); }
+
+/* Indian registration plate */
+.plate { display: inline-block; font-family: "DIN Alternate", "Arial Narrow", ui-monospace, monospace; font-weight: 700; letter-spacing: .06em;
+  border: 2px solid #191919; border-radius: 4px; padding: 1px 7px; background: #ffd84a; color: #191919; font-size: 13px; white-space: nowrap; }
+
+.muted { opacity: .65; }
+.small { font-size: 12px; }
+.error { color: #c0261d; margin: 8px 0 0; }
+.row { display: flex; align-items: center; }
+.gap { gap: 8px; flex-wrap: wrap; }

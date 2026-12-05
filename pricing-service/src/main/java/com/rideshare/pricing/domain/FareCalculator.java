@@ -7,7 +7,10 @@ import com.rideshare.proto.location.VehicleType;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 
-/** fare = max(minimum, base + perKm * km + perMinute * minutes) * surge. Money stays in BigDecimal. */
+/**
+ * fare = max(minimum, base + perKm * km + perMinute * minutes) * surge. Money stays in BigDecimal and is
+ * rounded to whole currency units (rupees), as Indian ride apps quote it.
+ */
 public final class FareCalculator {
 
     private final PricingProperties props;
@@ -34,6 +37,6 @@ public final class FareCalculator {
                 .max(rate.minimumFare());
         BigDecimal total = base.multiply(BigDecimal.valueOf(surgeMultiplier));
         return new Fare(Math.round(km * 100) / 100.0, minutes,
-                base.setScale(2, RoundingMode.HALF_UP), total.setScale(2, RoundingMode.HALF_UP));
+                base.setScale(0, RoundingMode.HALF_UP), total.setScale(0, RoundingMode.HALF_UP));
     }
 }

@@ -58,50 +58,50 @@ class DriverGeoRepositoryRedisTest {
 
     @Test
     void returnsNearestAvailableDriversFirstWithinRadius() {
-        repo.updateLocation("far", VehicleType.CAR, 12.9950, 77.6300, 4.8);   // ~3.4 km
-        repo.updateLocation("near", VehicleType.CAR, 12.9760, 77.6070, 4.2);  // ~150 m
+        repo.updateLocation("far", VehicleType.CAB, 12.9950, 77.6300, 4.8);   // ~3.4 km
+        repo.updateLocation("near", VehicleType.CAB, 12.9760, 77.6070, 4.2);  // ~150 m
         repo.updateLocation("bike", VehicleType.BIKE, 12.9755, 77.6065, 4.9);
-        repo.updateLocation("outside", VehicleType.CAR, 13.10, 77.70, 5.0);   // ~17 km
+        repo.updateLocation("outside", VehicleType.CAB, 13.10, 77.70, 5.0);   // ~17 km
 
-        assertThat(nearbyIds(VehicleType.CAR)).containsExactly("near", "far");
+        assertThat(nearbyIds(VehicleType.CAB)).containsExactly("near", "far");
         assertThat(nearbyIds(VehicleType.BIKE)).containsExactly("bike");
     }
 
     @Test
     void staleDriversAreFilteredAndEvicted() {
-        repo.updateLocation("d1", VehicleType.CAR, 12.976, 77.607, null);
+        repo.updateLocation("d1", VehicleType.CAB, 12.976, 77.607, null);
         clock.advance(Duration.ofSeconds(61));
-        assertThat(nearbyIds(VehicleType.CAR)).isEmpty();
+        assertThat(nearbyIds(VehicleType.CAB)).isEmpty();
         assertThat(repo.evictStale()).isEqualTo(1);
-        assertThat(redis.opsForZSet().size("drivers:geo:CAR")).isZero();
+        assertThat(redis.opsForZSet().size("drivers:geo:CAB")).isZero();
     }
 
     @Test
     void busyDriverIsNotReAddedByLocationPings() {
-        repo.updateLocation("d1", VehicleType.CAR, 12.976, 77.607, null);
+        repo.updateLocation("d1", VehicleType.CAB, 12.976, 77.607, null);
         assertThat(repo.assignTrip("d1", "t1")).isEqualTo(TransitionResult.APPLIED);
-        repo.updateLocation("d1", VehicleType.CAR, 12.977, 77.608, null); // still driving to pickup
-        assertThat(nearbyIds(VehicleType.CAR)).isEmpty();
+        repo.updateLocation("d1", VehicleType.CAB, 12.977, 77.608, null); // still driving to pickup
+        assertThat(nearbyIds(VehicleType.CAB)).isEmpty();
     }
 
     @Test
     void endedBeforeMatchedLeavesDriverAvailable() {
-        repo.updateLocation("d1", VehicleType.CAR, 12.976, 77.607, null);
+        repo.updateLocation("d1", VehicleType.CAB, 12.976, 77.607, null);
         // Reordered delivery: trip.ended(t1) is processed before ride.matched(t1)
         assertThat(repo.releaseTrip("d1", "t1")).isEqualTo(TransitionResult.APPLIED);
         assertThat(repo.assignTrip("d1", "t1")).isEqualTo(TransitionResult.STALE);
-        assertThat(nearbyIds(VehicleType.CAR)).containsExactly("d1");
+        assertThat(nearbyIds(VehicleType.CAB)).containsExactly("d1");
     }
 
     @Test
     void lateEndOfOldTripDoesNotFreeDriverOnNewTrip() {
-        repo.updateLocation("d1", VehicleType.CAR, 12.976, 77.607, null);
+        repo.updateLocation("d1", VehicleType.CAB, 12.976, 77.607, null);
         repo.assignTrip("d1", "t1");
         repo.releaseTrip("d1", "t1");
         repo.assignTrip("d1", "t2");
         // Redelivered / late trip.ended for t1 must not free a driver who is now on t2
         assertThat(repo.releaseTrip("d1", "t1")).isEqualTo(TransitionResult.STALE);
-        assertThat(nearbyIds(VehicleType.CAR)).isEmpty();
+        assertThat(nearbyIds(VehicleType.CAB)).isEmpty();
     }
 
     static final class MutableClock extends Clock {
@@ -133,7 +133,7 @@ class DriverGeoRepositoryRedisTest {
 
     @Test
     void listsAllKnownDriversWithStatusAndStaleness() {
-        repo.updateLocation("a", VehicleType.CAR, 12.976, 77.607, 4.5);
+        repo.updateLocation("a", VehicleType.CAB, 12.976, 77.607, 4.5);
         repo.updateLocation("b", VehicleType.BIKE, 12.977, 77.608, null);
         repo.assignTrip("a", "t1");
         clock.advance(Duration.ofSeconds(61));

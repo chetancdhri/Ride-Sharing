@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
@@ -10,8 +11,18 @@ const actuator = (name: string, port: number) => ({
   rewrite: (p: string) => p.replace(new RegExp(`^/svc/${name}`), ''),
 });
 
+// Three separate portals, one build: traveller app at /, partner (driver) app at /driver/, admin at /admin/.
 export default defineConfig({
   plugins: [react()],
+  build: {
+    rollupOptions: {
+      input: {
+        traveller: resolve(__dirname, 'index.html'),
+        driver: resolve(__dirname, 'driver/index.html'),
+        admin: resolve(__dirname, 'admin/index.html'),
+      },
+    },
+  },
   server: {
     port: 5173,
     proxy: {

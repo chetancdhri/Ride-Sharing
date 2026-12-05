@@ -9,7 +9,6 @@ public record RideRequestedEvent(
         Instant occurredAt,
         String tripId,
         String riderId,
-        TripType tripType,
         VehicleType vehicleType,
         double pickupLat,
         double pickupLon,

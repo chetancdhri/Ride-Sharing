@@ -1,6 +1,5 @@
 package com.rideshare.trip.web;
 
-import com.rideshare.common.events.TripType;
 import com.rideshare.proto.location.VehicleType;
 import com.rideshare.trip.domain.GeoPoint;
 import com.rideshare.trip.domain.IllegalTransitionException;
@@ -29,17 +28,22 @@ public class TripController {
     }
 
     /**
-     * @param type        RIDE (passenger) or DELIVERY (food order; pickup = restaurant, dropoff = customer)
-     * @param vehicleType optional; defaults to CAR for rides and BIKE for deliveries
+     * @param vehicleType   BIKE, AUTO, CAB (Mini) or SEDAN (Prime); defaults to AUTO
+     * @param paymentMethod CASH or UPI; defaults to CASH
      */
-    public record TripRequest(@NotBlank String riderId, @NotNull TripType type, VehicleType vehicleType,
-                              @NotNull @Valid GeoPoint pickup, @NotNull @Valid GeoPoint dropoff) {
+    public record TripRequest(@NotBlank String riderId, VehicleType vehicleType,
+                              @NotNull @Valid GeoPoint pickup, @NotNull @Valid GeoPoint dropoff,
+                              com.rideshare.trip.domain.PaymentMethod paymentMethod) {
+    }
+
+    public record StartRequest(String otp) {
     }
 
     /** 202: the trip is accepted; matching happens asynchronously, poll GET (or push via websocket). */
     @PostMapping
     public ResponseEntity<Trip> request(@Valid @RequestBody TripRequest body) {
-        Trip trip = tripService.request(body.riderId(), body.type(), body.vehicleType(), body.pickup(), body.dropoff());
+        Trip trip = tripService.request(body.riderId(), body.vehicleType(), body.pickup(), body.dropoff(),
+                body.paymentMethod());
         return ResponseEntity.accepted().location(URI.create("/api/v1/trips/" + trip.id())).body(trip);
     }
 
@@ -48,7 +52,9 @@ public class TripController {
                                        @RequestParam(required = false) String driverId,
                                        @RequestParam(required = false) Boolean active,
                                        @RequestParam(defaultValue = "50") int limit) {
-        return tripService.search(riderId, driverId, active, limit);
+        var trips = tripService.search(riderId, driverId, active, limit);
+        // Driver app queries by driverId: never hand it the OTP it is supposed to ask the rider for.
+        return driverId != null ? trips.stream().map(Trip::forDriver).toList() : trips;
     }
 
     @GetMapping("/{id}")
@@ -57,8 +63,8 @@ public class TripController {
     }
 
     @PostMapping("/{id}/start")
-    public Trip start(@PathVariable String id) {
-        return tripService.start(id);
+    public Trip start(@PathVariable String id, @RequestBody(required = false) StartRequest body) {
+        return tripService.start(id, body == null ? null : body.otp()).forDriver();
     }
 
     @PostMapping("/{id}/complete")
@@ -79,6 +85,11 @@ public class TripController {
     @ExceptionHandler(IllegalTransitionException.class)
     public ProblemDetail conflict(IllegalTransitionException e) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
+    }
+
+    @ExceptionHandler(com.rideshare.trip.domain.IncorrectOtpException.class)
+    public ProblemDetail wrongOtp(com.rideshare.trip.domain.IncorrectOtpException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_ENTITY, e.getMessage());
     }
 
     @ExceptionHandler(TripService.DispatchUnavailableException.class)

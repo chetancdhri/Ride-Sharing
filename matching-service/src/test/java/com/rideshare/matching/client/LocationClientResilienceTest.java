@@ -102,7 +102,7 @@ class LocationClientResilienceTest {
     }
 
     private List<Candidate> call() {
-        return client.findNearby(12.97, 77.59, 2, VehicleType.CAR, 10);
+        return client.findNearby(12.97, 77.59, 2, VehicleType.CAB, 10);
     }
 
     @Test

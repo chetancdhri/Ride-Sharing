@@ -1,12 +1,12 @@
 import type { ReactNode } from 'react';
-import type { DriverStatus, TripStatus } from '../api';
+import type { DriverStatus, TripStatus } from './api';
 import { STATUS } from './colors';
 import { driverColor } from './icons';
 
 const TRIP_STATUS: Record<TripStatus, { label: string; color: string; glyph: string }> = {
   REQUESTED: { label: 'Finding driver', color: STATUS.info, glyph: '◌' },
   DRIVER_ASSIGNED: { label: 'Driver on the way', color: STATUS.info, glyph: '➜' },
-  IN_PROGRESS: { label: 'On trip', color: STATUS.info, glyph: '▶' },
+  IN_PROGRESS: { label: 'On ride', color: STATUS.info, glyph: '▶' },
   COMPLETED: { label: 'Completed', color: STATUS.good, glyph: '✓' },
   CANCELLED: { label: 'Cancelled', color: STATUS.neutral, glyph: '–' },
   NO_DRIVER_FOUND: { label: 'No driver found', color: STATUS.critical, glyph: '✕' },
@@ -24,34 +24,13 @@ export function TripStatusPill({ status }: { status: TripStatus }) {
 }
 
 export function DriverStatusPill({ status, stale }: { status: DriverStatus; stale?: boolean }) {
-  const label = stale ? 'No signal' : status === 'AVAILABLE' ? 'Available' : status === 'BUSY' ? 'On a trip' : 'Offline';
+  const label = stale ? 'No signal' : status === 'AVAILABLE' ? 'On duty · free' : status === 'BUSY' ? 'On a ride' : 'Off duty';
   const glyph = stale ? '?' : status === 'AVAILABLE' ? '●' : status === 'BUSY' ? '◆' : '○';
   return (
     <span className="pill">
       <span className="pill-dot" style={{ background: driverColor(status, stale) }}>{glyph}</span>
       {label}
     </span>
-  );
-}
-
-export function SurgeBadge({ multiplier }: { multiplier: number }) {
-  if (multiplier <= 1.0) return <span className="surge surge-none">Normal pricing</span>;
-  return <span className="surge" title="Demand is higher than available drivers in this area">⚡ {multiplier.toFixed(1)}× surge</span>;
-}
-
-export function Card({ title, actions, children, className }: {
-  title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string;
-}) {
-  return (
-    <section className={`card ${className ?? ''}`}>
-      {(title || actions) && (
-        <header className="card-head">
-          {title && <h2>{title}</h2>}
-          {actions && <div className="card-actions">{actions}</div>}
-        </header>
-      )}
-      {children}
-    </section>
   );
 }
 
@@ -67,27 +46,6 @@ export function Segmented<T extends string>({ value, options, onChange }: {
         </button>
       ))}
     </div>
-  );
-}
-
-const STEPS: { status: TripStatus; label: string }[] = [
-  { status: 'REQUESTED', label: 'Requested' },
-  { status: 'DRIVER_ASSIGNED', label: 'Driver assigned' },
-  { status: 'IN_PROGRESS', label: 'On trip' },
-  { status: 'COMPLETED', label: 'Arrived' },
-];
-
-export function TripTimeline({ status }: { status: TripStatus }) {
-  const failed = status === 'CANCELLED' || status === 'NO_DRIVER_FOUND';
-  const reached = failed ? 0 : STEPS.findIndex((s) => s.status === status);
-  return (
-    <ol className="timeline">
-      {STEPS.map((s, i) => (
-        <li key={s.status} className={i < reached ? 'done' : i === reached && !failed ? 'current' : ''}>
-          <span className="tl-dot" />{s.label}
-        </li>
-      ))}
-    </ol>
   );
 }
 
