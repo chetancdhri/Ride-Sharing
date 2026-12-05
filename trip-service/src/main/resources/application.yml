@@ -3,6 +3,10 @@ server:
 spring:
   application:
     name: trip-service
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
     producer:
@@ -16,6 +20,10 @@ spring:
       auto-offset-reset: earliest
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+
+trips:
+  store: ${TRIPS_STORE:redis}          # redis (survives restarts) or memory
+  match-timeout: 45s                    # a booking with no answer from matching by then fails visibly
 
 clients:
   pricing:

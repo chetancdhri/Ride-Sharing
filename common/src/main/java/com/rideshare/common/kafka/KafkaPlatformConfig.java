@@ -38,7 +38,7 @@ public class KafkaPlatformConfig {
             @Value("${rideshare.kafka.replicas:1}") int replicas) {
         List<NewTopic> topics = new ArrayList<>();
         for (String name : List.of(Topics.RIDE_REQUESTED, Topics.RIDE_MATCHED, Topics.RIDE_MATCH_FAILED,
-                Topics.TRIP_ENDED, Topics.DRIVER_LOCATION)) {
+                Topics.TRIP_ENDED, Topics.DRIVER_LOCATION, Topics.TRIP_RATED)) {
             topics.add(TopicBuilder.name(name).partitions(partitions).replicas(replicas).build());
             topics.add(TopicBuilder.name(name + ".DLT").partitions(partitions).replicas(replicas).build());
         }

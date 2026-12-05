@@ -11,6 +11,7 @@ import java.time.Clock;
 
 @SpringBootApplication
 @ConfigurationPropertiesScan
+@org.springframework.scheduling.annotation.EnableScheduling
 @Import(KafkaPlatformConfig.class)
 public class TripServiceApplication {
     public static void main(String[] args) {

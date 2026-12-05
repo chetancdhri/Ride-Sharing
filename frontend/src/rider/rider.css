@@ -93,3 +93,23 @@ body { background: var(--bg); color: var(--ink); }
   .r-panel { overflow: visible; }
   .r-app { height: auto; min-height: 100vh; }
 }
+
+/* sign-in */
+.r-signin { flex: 1; display: grid; place-items: center; padding: 24px; background: linear-gradient(160deg, #fff7d6 0%, #f6f4ee 60%); }
+.r-signin-card { width: 100%; max-width: 400px; display: flex; flex-direction: column; gap: 14px; }
+.r-field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--ink-2); font-weight: 600; }
+.r-field input { font: inherit; font-size: 16px; color: var(--ink); padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+.r-phone { display: flex; align-items: stretch; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: #fff; }
+.r-phone span { display: grid; place-items: center; padding: 0 12px; background: #f1efe8; font-weight: 700; color: var(--ink); }
+.r-phone input { border: 0; border-radius: 0; flex: 1; min-width: 0; }
+.r-user { margin-left: 16px; display: flex; align-items: center; gap: 8px; border: 0; background: rgba(255,255,255,.08); color: #fff; font: inherit; font-weight: 600; padding: 4px 12px 4px 4px; border-radius: 999px; cursor: pointer; }
+.r-user-avatar { width: 28px; height: 28px; border-radius: 50%; background: #ffc61a; color: #191919; display: grid; place-items: center; font-weight: 800; }
+
+/* rating */
+.r-rate { width: 100%; padding: 12px; border-radius: 14px; background: #f6f4ee; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.r-stars { display: flex; gap: 4px; }
+.r-stars button { border: 0; background: none; font-size: 30px; line-height: 1; color: #d6d1c2; cursor: pointer; padding: 2px; }
+.r-stars button.on { color: #f5a400; }
+.r-stars button:disabled { cursor: default; }
+.r-signin-card .r-title { margin: 0; }
+.r-signin-card .muted { margin: 0 0 4px; }

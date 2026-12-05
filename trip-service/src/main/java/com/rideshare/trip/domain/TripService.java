@@ -3,14 +3,18 @@ package com.rideshare.trip.domain;
 import com.rideshare.common.events.RideRequestedEvent;
 import com.rideshare.common.events.Topics;
 import com.rideshare.common.events.TripEndedEvent;
+import com.rideshare.common.events.TripRatedEvent;
 import com.rideshare.common.kafka.EventJson;
 import com.rideshare.proto.location.VehicleType;
 import com.rideshare.trip.client.PricingClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.time.Clock;
 import java.security.SecureRandom;
 import java.time.Instant;
@@ -30,13 +34,22 @@ public class TripService {
     private final KafkaTemplate<String, String> kafka;
     private final Clock clock;
     private final SecureRandom random = new SecureRandom();
+    private final Duration matchTimeout;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public TripService(TripRepository repository, PricingClient pricingClient,
-                       KafkaTemplate<String, String> kafka, Clock clock) {
+                       KafkaTemplate<String, String> kafka, Clock clock,
+                       @Value("${trips.match-timeout:45s}") Duration matchTimeout) {
         this.repository = repository;
         this.pricingClient = pricingClient;
         this.kafka = kafka;
         this.clock = clock;
+        this.matchTimeout = matchTimeout;
+    }
+
+    public TripService(TripRepository repository, PricingClient pricingClient,
+                       KafkaTemplate<String, String> kafka, Clock clock) {
+        this(repository, pricingClient, kafka, clock, Duration.ofSeconds(45));
     }
 
     public Trip request(String riderId, VehicleType vehicleType, GeoPoint pickup, GeoPoint dropoff,
@@ -51,7 +64,7 @@ public class TripService {
         FareQuote fare = pricingClient.quote(vehicleType, pickup, dropoff);
         Instant now = clock.instant();
         Trip trip = repository.save(new Trip(UUID.randomUUID().toString(), riderId, vehicleType, pickup,
-                dropoff, TripStatus.REQUESTED, fare, paymentMethod, otp, null, null, null, now, now, 0));
+                dropoff, TripStatus.REQUESTED, fare, paymentMethod, otp, null, null, null, null, now, now, 0));
 
         var event = new RideRequestedEvent(UUID.randomUUID().toString(), now, trip.id(), riderId, vehicleType,
                 pickup.lat(), pickup.lon(), dropoff.lat(), dropoff.lon(), fare.surgeMultiplier());
@@ -78,13 +91,7 @@ public class TripService {
 
     /** Newest first. Any filter left null is ignored; active = not in a terminal state. */
     public java.util.List<Trip> search(String riderId, String driverId, Boolean active, int limit) {
-        return repository.stream()
-                .filter(t -> riderId == null || riderId.equals(t.riderId()))
-                .filter(t -> driverId == null || driverId.equals(t.driverId()))
-                .filter(t -> active == null || active != t.status().isTerminal())
-                .sorted(java.util.Comparator.comparing(Trip::createdAt).reversed())
-                .limit(Math.max(1, Math.min(limit, 200)))
-                .toList();
+        return repository.search(riderId, driverId, active, limit);
     }
 
     /** The driver enters the rider's OTP; a wrong code leaves the trip unchanged. */
@@ -98,10 +105,57 @@ public class TripService {
         return trip;
     }
 
+    /** The rider cancels any time before the ride starts. */
     public Trip cancel(String tripId) {
-        Trip trip = change(tripId, t -> t.transition(TripStatus.CANCELLED, clock.instant()));
+        Trip trip = change(tripId, t -> t.cancel(CancelReason.RIDER_CANCELLED.name(), clock.instant()));
         publishEnded(trip, TripEndedEvent.Outcome.CANCELLED);
         return trip;
+    }
+
+    /**
+     * The assigned driver cancels because the rider never came to the pickup. Only the trip's own driver can,
+     * and only before the ride has started.
+     */
+    public Trip cancelByDriver(String tripId, String driverId) {
+        Trip trip = change(tripId, t -> {
+            if (driverId == null || !driverId.equals(t.driverId())) {
+                throw new IllegalTransitionException("Only the assigned driver can report a no-show on trip " + tripId);
+            }
+            if (t.status() != TripStatus.DRIVER_ASSIGNED) {
+                throw new IllegalTransitionException(tripId, t.status(), TripStatus.CANCELLED);
+            }
+            return t.cancel(CancelReason.RIDER_NO_SHOW.name(), clock.instant());
+        });
+        publishEnded(trip, TripEndedEvent.Outcome.CANCELLED);
+        return trip;
+    }
+
+    /** The rider rates the driver; location-service folds it into the driver's average. */
+    public Trip rate(String tripId, int stars) {
+        Trip trip = change(tripId, t -> t.rate(stars, clock.instant()));
+        var event = new TripRatedEvent(UUID.randomUUID().toString(), clock.instant(), trip.id(), trip.driverId(), stars);
+        kafka.send(Topics.TRIP_RATED, trip.driverId(), EventJson.write(event));
+        return trip;
+    }
+
+    /**
+     * A booking whose ride.requested got no answer (matching-service down, event stuck) must not leave the
+     * rider staring at "searching" forever: after the timeout it fails visibly and the rider can rebook.
+     */
+    @Scheduled(fixedDelayString = "PT10S", initialDelayString = "PT10S")
+    public void expireUnmatched() {
+        Instant cutoff = clock.instant().minus(matchTimeout);
+        for (Trip t : repository.search(null, null, true, 200)) {
+            if (t.status() == TripStatus.REQUESTED && t.createdAt().isBefore(cutoff)) {
+                try {
+                    repository.update(t.id(), x -> x.status() == TripStatus.REQUESTED
+                            ? x.fail(CancelReason.MATCH_TIMEOUT.name(), clock.instant()) : x);
+                    log.warn("Trip {} got no match result within {}; marked NO_DRIVER_FOUND", t.id(), matchTimeout);
+                } catch (RuntimeException e) {
+                    log.warn("Could not expire trip {}: {}", t.id(), e.getMessage());
+                }
+            }
+        }
     }
 
     /** Applies ride.matched. Handles the race where the rider cancelled while matching was in flight. */
@@ -115,9 +169,9 @@ public class TripService {
         if (driverId.equals(t.driverId())) {
             return; // duplicate delivery
         }
-        if (t.status() == TripStatus.CANCELLED) {
-            // Rider gave up first: hand the driver straight back to the pool.
-            log.info("Trip {} was cancelled before match; releasing driver {}", tripId, driverId);
+        if (t.status().isTerminal()) {
+            // Rider gave up first, or the trip already timed out: hand the driver straight back to the pool.
+            log.info("Trip {} is already {} at match time; releasing driver {}", tripId, t.status(), driverId);
             publishEnded(t.withDriver(driverId), TripEndedEvent.Outcome.CANCELLED);
             return;
         }

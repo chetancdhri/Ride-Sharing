@@ -3,6 +3,7 @@ package com.rideshare.location.events;
 import com.rideshare.common.events.RideMatchedEvent;
 import com.rideshare.common.events.Topics;
 import com.rideshare.common.events.TripEndedEvent;
+import com.rideshare.common.events.TripRatedEvent;
 import com.rideshare.common.kafka.EventJson;
 import com.rideshare.location.domain.LocationService;
 import org.slf4j.Logger;
@@ -31,6 +32,14 @@ public class TripEventsListener {
         RideMatchedEvent event = EventJson.read(payload, RideMatchedEvent.class);
         var result = locationService.assignTrip(event.driverId(), event.tripId());
         log.info("Driver {} BUSY for trip {}: {}", event.driverId(), event.tripId(), result);
+    }
+
+    @KafkaListener(topics = Topics.TRIP_RATED)
+    public void onRated(String payload) {
+        TripRatedEvent event = EventJson.read(payload, TripRatedEvent.class);
+        locationService.addRating(event.driverId(), event.tripId(), event.stars()).ifPresentOrElse(
+                avg -> log.info("Driver {} rated {} for trip {}; average now {}", event.driverId(), event.stars(), event.tripId(), avg),
+                () -> log.info("Rating for trip {} ignored (duplicate or unknown driver {})", event.tripId(), event.driverId()));
     }
 
     @KafkaListener(topics = Topics.TRIP_ENDED)

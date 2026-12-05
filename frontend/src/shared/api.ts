@@ -19,7 +19,11 @@ export interface Trip {
   paymentMethod: PaymentMethod;
   /** Only present in the rider-facing view; the driver must ask the rider for it. */
   otp: string | null;
-  driverId: string | null; pickupEtaMinutes: number | null; failureReason: string | null;
+  driverId: string | null; pickupEtaMinutes: number | null;
+  /** NO_DRIVERS_AVAILABLE, LOCATION_SERVICE_UNAVAILABLE, MATCH_TIMEOUT, RIDER_CANCELLED or RIDER_NO_SHOW */
+  failureReason: string | null;
+  /** Stars (1-5) the rider gave after the ride. */
+  rating: number | null;
   createdAt: string; updatedAt: string; version: number;
 }
 
@@ -91,6 +95,11 @@ export const api = {
     http<Trip[]>(`/api/v1/trips?${qs(f)}`),
   tripAction: (id: string, action: 'complete' | 'cancel') =>
     http<Trip>(`/api/v1/trips/${id}/${action}`, { method: 'POST' }),
+  /** The assigned driver reports that the rider never came to the pickup. */
+  reportNoShow: (id: string, driverId: string) =>
+    http<Trip>(`/api/v1/trips/${id}/cancel`, { method: 'POST', body: JSON.stringify({ driverId }) }),
+  rateTrip: (id: string, stars: number) =>
+    http<Trip>(`/api/v1/trips/${id}/rating`, { method: 'POST', body: JSON.stringify({ stars }) }),
   /** Driver enters the rider's 4-digit OTP; 422 if it is wrong. */
   startTrip: (id: string, otp: string) =>
     http<Trip>(`/api/v1/trips/${id}/start`, { method: 'POST', body: JSON.stringify({ otp }) }),

@@ -1,41 +1,24 @@
 package com.rideshare.trip.domain;
 
-import org.springframework.stereotype.Repository;
-
+import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
 import java.util.function.UnaryOperator;
 
 /**
- * In-memory store so the project runs with only Redis + Kafka. Updates go through
- * {@link ConcurrentMap#compute}, which serialises concurrent changes to one trip (e.g. a rider
- * cancelling while the ride.matched event is being applied). Swap for Postgres with an optimistic
- * {@code version} column in production.
+ * Trip storage. {@link #update} must apply the change atomically with respect to other updates of the same
+ * trip (a rider cancelling while ride.matched is being applied, two trip-service replicas, ...). If the
+ * change function throws, nothing is stored and the exception propagates.
  */
-@Repository
-public class TripRepository {
+public interface TripRepository {
 
-    private final ConcurrentMap<String, Trip> trips = new ConcurrentHashMap<>();
+    Trip save(Trip trip);
 
-    public Trip save(Trip trip) {
-        trips.put(trip.id(), trip);
-        return trip;
-    }
+    Optional<Trip> findById(String id);
 
-    public Optional<Trip> findById(String id) {
-        return Optional.ofNullable(trips.get(id));
-    }
+    Optional<Trip> update(String id, UnaryOperator<Trip> change);
 
-    public Optional<Trip> update(String id, UnaryOperator<Trip> change) {
-        return Optional.ofNullable(trips.computeIfPresent(id, (k, current) -> change.apply(current)));
-    }
+    /** Newest first. Null filters are ignored; active = not in a terminal state. */
+    List<Trip> search(String riderId, String driverId, Boolean active, int limit);
 
-    public java.util.stream.Stream<Trip> stream() {
-        return trips.values().stream();
-    }
-
-    public void delete(String id) {
-        trips.remove(id);
-    }
+    void delete(String id);
 }

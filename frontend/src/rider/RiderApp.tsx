@@ -11,8 +11,54 @@ import { NumberPlate, VEHICLES, VehicleArt, vehicle } from '../shared/vehicles';
 type Field = 'pickup' | 'drop';
 const TERMINAL = ['COMPLETED', 'CANCELLED', 'NO_DRIVER_FOUND'];
 
+interface Traveller { id: string; name: string; phone: string }
+
 export default function RiderApp() {
-  const [riderId] = useLocalStorage('safar.riderId', () => `rider-${Math.random().toString(36).slice(2, 8)}`);
+  const [me, setMe] = useLocalStorage<Traveller | null>('safar.traveller', () => null);
+  return me ? <Booking me={me} onSignOut={() => setMe(null)} /> : <SignIn onDone={setMe} />;
+}
+
+function SignIn({ onDone }: { onDone: (t: Traveller) => void }) {
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [error, setError] = useState<string>();
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (name.trim().length < 2) return setError('Please enter your name.');
+    if (!/^[6-9]\d{9}$/.test(phone)) return setError('Enter a valid 10-digit Indian mobile number.');
+    onDone({ id: `rider-${phone}`, name: name.trim(), phone });
+  };
+  return (
+    <div className="r-app">
+      <header className="r-top">
+        <div className="r-brand"><span className="r-logo">S</span>Safar</div>
+        <div className="r-city">📍 {CITY}</div>
+        <a className="r-link" href="/driver/">Drive with Safar →</a>
+      </header>
+      <div className="r-signin">
+        <form className="r-card r-signin-card" onSubmit={submit}>
+          <h1 className="r-title">Bike, Auto or Cab.<br />Book in seconds.</h1>
+          <p className="muted">Sign in with your mobile number to book rides around {CITY}.</p>
+          <label className="r-field">Your name
+            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Priya Sharma" autoFocus />
+          </label>
+          <label className="r-field">Mobile number
+            <div className="r-phone"><span>+91</span>
+              <input inputMode="numeric" maxLength={10} value={phone} placeholder="98450 12345"
+                     onChange={(e) => setPhone(e.target.value.replace(/\D/g, ''))} />
+            </div>
+          </label>
+          {error && <p className="error">{error}</p>}
+          <button className="r-book">Continue</button>
+          <p className="r-note">Your ride history is saved to this number.</p>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
+  const riderId = me.id;
   const [pickup, setPickup] = useState<GeoPoint>(PLACES[0]);
   const [drop, setDrop] = useState<GeoPoint | null>(PLACES[2]);
   const [editing, setEditing] = useState<Field>('drop');
@@ -85,6 +131,9 @@ export default function RiderApp() {
         <div className="r-brand"><span className="r-logo">S</span>Safar</div>
         <div className="r-city">📍 {CITY}</div>
         <a className="r-link" href="/driver/">Drive with Safar →</a>
+        <button className="r-user" title="Sign out" onClick={() => { setTripId(null); onSignOut(); }}>
+          <span className="r-user-avatar">{me.name.slice(0, 1).toUpperCase()}</span>{me.name.split(' ')[0]}
+        </button>
       </header>
 
       <div className="r-body">
@@ -228,7 +277,7 @@ function RideStatus({ trip, driver, driverPos, onCancel, onDone }: {
     return (
       <div className="r-status">
         <h2 className="r-big">No {v.name} available right now</h2>
-        <p className="muted">{trip.failureReason === 'LOCATION_SERVICE_UNAVAILABLE'
+        <p className="muted">{trip.failureReason === 'LOCATION_SERVICE_UNAVAILABLE' || trip.failureReason === 'MATCH_TIMEOUT'
           ? 'We are having trouble reaching drivers. Please try again in a moment.'
           : 'All drivers nearby are busy. Try again, or pick another ride type.'}</p>
         <button className="r-book" onClick={onDone}>Try again</button>
@@ -239,7 +288,9 @@ function RideStatus({ trip, driver, driverPos, onCancel, onDone }: {
     return (
       <div className="r-status">
         <h2 className="r-big">Ride cancelled</h2>
-        <p className="muted">No cancellation fee was charged.</p>
+        <p className="muted">{trip.failureReason === 'RIDER_NO_SHOW'
+          ? 'Your driver waited at the pickup point but could not find you.'
+          : 'No cancellation fee was charged.'}</p>
         <button className="r-book" onClick={onDone}>Book a ride</button>
       </div>
     );
@@ -254,6 +305,7 @@ function RideStatus({ trip, driver, driverPos, onCancel, onDone }: {
           <strong>{fmtMoney(trip.fare.totalFare)}</strong>
         </div>
         {driver && <p className="muted small">Ride with {driver.name ?? driver.driverId} · {driver.vehicleNumber}</p>}
+        <RateDriver trip={trip} name={driver?.name ?? 'your driver'} />
         <button className="r-book" onClick={onDone}>Book another ride</button>
       </div>
     );
@@ -302,6 +354,31 @@ function RideStatus({ trip, driver, driverPos, onCancel, onDone }: {
       </dl>
       {trip.status === 'DRIVER_ASSIGNED' && <button className="r-secondary" onClick={onCancel}>Cancel ride</button>}
       {trip.status === 'IN_PROGRESS' && <p className="r-safety">🛡️ Share ride details with family · SOS 112</p>}
+    </div>
+  );
+}
+
+function RateDriver({ trip, name }: { trip: Trip; name: string }) {
+  const [stars, setStars] = useState<number | null>(trip.rating);
+  const [hover, setHover] = useState(0);
+  const [error, setError] = useState<string>();
+  useEffect(() => { if (trip.rating) setStars(trip.rating); }, [trip.rating]);
+  const rate = async (n: number) => {
+    setStars(n);
+    setError(undefined);
+    try { await api.rateTrip(trip.id, n); } catch (e) { setStars(null); setError(e instanceof Error ? e.message : String(e)); }
+  };
+  const shown = hover || stars || 0;
+  return (
+    <div className="r-rate">
+      <div className="small">{stars ? `You rated ${name}` : `How was your ride with ${name}?`}</div>
+      <div className="r-stars" onMouseLeave={() => setHover(0)}>
+        {[1, 2, 3, 4, 5].map((n) => (
+          <button key={n} aria-label={`${n} star${n > 1 ? 's' : ''}`} disabled={!!stars}
+                  className={n <= shown ? 'on' : ''} onMouseEnter={() => !stars && setHover(n)} onClick={() => rate(n)}>★</button>
+        ))}
+      </div>
+      {error && <p className="error small">{error}</p>}
     </div>
   );
 }

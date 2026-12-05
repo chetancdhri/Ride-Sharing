@@ -15,6 +15,8 @@ public final class Topics {
     public static final String TRIP_ENDED = "trip.ended";
     /** location-service -> pricing-service (supply signal). Key: driverId. */
     public static final String DRIVER_LOCATION = "driver.location";
+    /** trip-service -> location-service (driver rating average). Key: driverId. */
+    public static final String TRIP_RATED = "trip.rated";
 
     private Topics() {
     }

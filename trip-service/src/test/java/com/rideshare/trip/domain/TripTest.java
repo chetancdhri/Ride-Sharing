@@ -15,7 +15,7 @@ class TripTest {
         Instant now = Instant.parse("2026-01-01T00:00:00Z");
         return new Trip("t1", "r1", VehicleType.AUTO, new GeoPoint(1.0, 1.0), new GeoPoint(1.1, 1.1),
                 TripStatus.REQUESTED, new FareQuote(BigDecimal.valueOf(120), "INR", 1.0, 5, 10, false),
-                PaymentMethod.CASH, "4821", null, null, null, now, now, 0);
+                PaymentMethod.CASH, "4821", null, null, null, null, now, now, 0);
     }
 
     @Test
@@ -63,5 +63,17 @@ class TripTest {
         Trip failed = requested().fail("NO_DRIVERS_AVAILABLE", Instant.now());
         assertThat(failed.status()).isEqualTo(TripStatus.NO_DRIVER_FOUND);
         assertThat(failed.failureReason()).isEqualTo("NO_DRIVERS_AVAILABLE");
+    }
+
+    @Test
+    void onlyACompletedTripCanBeRatedAndOnlyOnce() {
+        Instant t = Instant.now();
+        Trip assigned = requested().assign("d1", 3, t);
+        assertThatThrownBy(() -> assigned.rate(5, t)).isInstanceOf(IllegalTransitionException.class);
+        Trip done = assigned.start("4821", t).transition(TripStatus.COMPLETED, t);
+        assertThatThrownBy(() -> done.rate(6, t)).isInstanceOf(IllegalArgumentException.class);
+        Trip rated = done.rate(4, t);
+        assertThat(rated.rating()).isEqualTo(4);
+        assertThatThrownBy(() -> rated.rate(5, t)).isInstanceOf(IllegalTransitionException.class);
     }
 }

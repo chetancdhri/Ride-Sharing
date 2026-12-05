@@ -39,6 +39,13 @@ public class TripController {
     public record StartRequest(String otp) {
     }
 
+    /** No body (or no driverId): the rider cancels. With driverId: that driver reports a rider no-show. */
+    public record CancelRequest(String driverId) {
+    }
+
+    public record RatingRequest(@jakarta.validation.constraints.Min(1) @jakarta.validation.constraints.Max(5) int stars) {
+    }
+
     /** 202: the trip is accepted; matching happens asynchronously, poll GET (or push via websocket). */
     @PostMapping
     public ResponseEntity<Trip> request(@Valid @RequestBody TripRequest body) {
@@ -73,8 +80,21 @@ public class TripController {
     }
 
     @PostMapping("/{id}/cancel")
-    public Trip cancel(@PathVariable String id) {
+    public Trip cancel(@PathVariable String id, @RequestBody(required = false) CancelRequest body) {
+        if (body != null && body.driverId() != null) {
+            return tripService.cancelByDriver(id, body.driverId()).forDriver();
+        }
         return tripService.cancel(id);
+    }
+
+    @PostMapping("/{id}/rating")
+    public Trip rate(@PathVariable String id, @Valid @RequestBody RatingRequest body) {
+        return tripService.rate(id, body.stars());
+    }
+
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ProblemDetail badRequest(IllegalArgumentException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());
     }
 
     @ExceptionHandler(NoSuchElementException.class)

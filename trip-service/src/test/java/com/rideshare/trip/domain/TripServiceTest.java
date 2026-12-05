@@ -24,7 +24,7 @@ class TripServiceTest {
 
     @SuppressWarnings("unchecked")
     private final KafkaTemplate<String, String> kafka = mock(KafkaTemplate.class);
-    private final TripRepository repo = new TripRepository();
+    private final TripRepository repo = new InMemoryTripRepository();
     private final TripService service = new TripService(repo, mock(PricingClient.class), kafka, Clock.systemUTC());
 
     @Test
@@ -62,5 +62,52 @@ class TripServiceTest {
         assertThat(service.search(null, "d1", true, 10)).extracting(Trip::id).containsExactly("t1");
         assertThat(service.search(null, "d1", false, 10)).isEmpty();
         assertThat(service.search("someone-else", null, null, 10)).isEmpty();
+    }
+
+    @Test
+    void bookingWithNoMatchAnswerTimesOutAndALateMatchFreesTheDriver() {
+        when(kafka.send(anyString(), anyString(), anyString())).thenReturn(new CompletableFuture<>());
+        var timed = new TripService(repo, mock(PricingClient.class), kafka,
+                Clock.fixed(java.time.Instant.parse("2026-01-01T00:05:00Z"), java.time.ZoneOffset.UTC),
+                java.time.Duration.ofSeconds(45));
+        repo.save(TripTest.requested()); // created 00:00:00, five minutes before "now"
+
+        timed.expireUnmatched();
+        Trip t = repo.findById("t1").orElseThrow();
+        assertThat(t.status()).isEqualTo(TripStatus.NO_DRIVER_FOUND);
+        assertThat(t.failureReason()).isEqualTo("MATCH_TIMEOUT");
+
+        timed.onDriverMatched("t1", "d7", 2);
+        ArgumentCaptor<String> payload = ArgumentCaptor.forClass(String.class);
+        verify(kafka).send(eq(Topics.TRIP_ENDED), eq("t1"), payload.capture());
+        assertThat(EventJson.read(payload.getValue(), TripEndedEvent.class).driverId()).isEqualTo("d7");
+    }
+
+    @Test
+    void onlyTheAssignedDriverCanReportANoShow() {
+        when(kafka.send(anyString(), anyString(), anyString())).thenReturn(new CompletableFuture<>());
+        repo.save(TripTest.requested());
+        service.onDriverMatched("t1", "d1", 3);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.cancelByDriver("t1", "d2"))
+                .isInstanceOf(IllegalTransitionException.class);
+        Trip cancelled = service.cancelByDriver("t1", "d1");
+        assertThat(cancelled.status()).isEqualTo(TripStatus.CANCELLED);
+        assertThat(cancelled.failureReason()).isEqualTo("RIDER_NO_SHOW");
+    }
+
+    @Test
+    void ratingPublishesToTheDriver() {
+        when(kafka.send(anyString(), anyString(), anyString())).thenReturn(new CompletableFuture<>());
+        repo.save(TripTest.requested());
+        service.onDriverMatched("t1", "d1", 3);
+        service.start("t1", "4821");
+        service.complete("t1");
+
+        service.rate("t1", 4);
+
+        ArgumentCaptor<String> payload = ArgumentCaptor.forClass(String.class);
+        verify(kafka).send(eq(Topics.TRIP_RATED), eq("d1"), payload.capture());
+        assertThat(EventJson.read(payload.getValue(), com.rideshare.common.events.TripRatedEvent.class).stars()).isEqualTo(4);
     }
 }

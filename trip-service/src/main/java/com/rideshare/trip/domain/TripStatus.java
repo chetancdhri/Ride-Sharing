@@ -10,7 +10,6 @@ import java.util.Set;
  *       ├──no driver──▶ NO_DRIVER_FOUND
  *       └──cancel──▶ CANCELLED ◀─┘
  * </pre>
- * For deliveries, IN_PROGRESS means the courier picked the order up from the restaurant.
  */
 public enum TripStatus {
     REQUESTED,

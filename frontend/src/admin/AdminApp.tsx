@@ -186,7 +186,9 @@ export default function AdminApp() {
                       {t.fare.surgeMultiplier > 1 && <span className="muted small"> {t.fare.surgeMultiplier.toFixed(1)}×</span>}
                       {t.fare.estimated && <span className="muted small"> est.</span>}</td>
                     <td>{t.paymentMethod === 'UPI' ? 'UPI' : 'Cash'}</td>
-                    <td><TripStatusPill status={t.status} /></td>
+                    <td><TripStatusPill status={t.status} />
+                      {t.rating && <span className="small" title="Rider's rating"> ★{t.rating}</span>}
+                      {t.failureReason && <div className="muted small">{REASON[t.failureReason] ?? t.failureReason}</div>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -246,3 +248,11 @@ function BreakerPill({ state }: { state?: BreakerState }) {
     </span>
   );
 }
+
+const REASON: Record<string, string> = {
+  NO_DRIVERS_AVAILABLE: 'all drivers busy',
+  LOCATION_SERVICE_UNAVAILABLE: 'location service down',
+  MATCH_TIMEOUT: 'matching timed out',
+  RIDER_CANCELLED: 'by rider',
+  RIDER_NO_SHOW: 'rider no-show',
+};

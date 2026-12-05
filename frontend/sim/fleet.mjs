@@ -130,7 +130,7 @@ async function step() {
   lastError = failed.length ? String(failed[0].reason?.message ?? failed[0].reason) : '';
   if (tick % 15 === 0 || failed.length) {
     const busy = byDriver.size;
-    console.log(`[sim] tick ${tick} · ${drivers.length} drivers · ${busy} on a ride · ${rides} rides completed`
+    console.log(`tick ${tick} · ${drivers.length} drivers · ${busy} on a ride · ${rides} rides completed`
       + (lastError ? ` · error: ${lastError}` : ''));
   }
 }
@@ -142,7 +142,7 @@ async function waitForBackend() {
       await call('GET', `${LOCATION}/api/v1/drivers`);
       return;
     } catch {
-      if (i % 5 === 0) console.log(`[sim] waiting for trip-service (${TRIP}) and location-service (${LOCATION})...`);
+      if (i % 5 === 0) console.log(`waiting for trip-service (${TRIP}) and location-service (${LOCATION})...`);
       await new Promise((r) => setTimeout(r, 2000));
     }
   }
@@ -160,7 +160,7 @@ process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 
 await waitForBackend();
-console.log(`[sim] ${drivers.length} drivers on duty around Bengaluru (${Object.entries(FLEET).map(([k, v]) => `${v} ${k}`).join(', ')})`);
+console.log(`${drivers.length} drivers on duty around Bengaluru (${Object.entries(FLEET).map(([k, v]) => `${v} ${k}`).join(', ')})`);
 // Drivers that went off duty when the simulator last stopped come back on duty.
 await Promise.allSettled(drivers.map(async (d) => {
   await ping(d);
@@ -172,6 +172,6 @@ await Promise.allSettled(drivers.map(async (d) => {
 }));
 for (;;) {
   const started = Date.now();
-  try { await step(); } catch (e) { console.log(`[sim] tick failed: ${e.message}`); }
+  try { await step(); } catch (e) { console.log(`tick failed: ${e.message}`); }
   await new Promise((r) => setTimeout(r, Math.max(0, TICK_MS - (Date.now() - started))));
 }

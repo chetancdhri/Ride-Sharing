@@ -139,7 +139,7 @@ function Dashboard({ profile, onLogout }: { profile: Profile; onLogout: () => vo
         <div className="d-me">
           <div className="d-avatar">{profile.name.slice(0, 1)}</div>
           <div>
-            <div className="d-name">{profile.name} <span className="d-rating">★ {profile.rating.toFixed(1)}</span></div>
+            <div className="d-name">{profile.name} <span className="d-rating">★ {(me?.rating ?? profile.rating).toFixed(1)}</span></div>
             <NumberPlate number={profile.vehicleNumber} />
           </div>
         </div>
@@ -193,7 +193,6 @@ function Dashboard({ profile, onLogout }: { profile: Profile; onLogout: () => vo
             {current.status === 'DRIVER_ASSIGNED' && !atPickup && (
               <div className="d-actions">
                 <button className="d-primary" disabled={busy} onClick={() => moveTo(current.pickup)}>Reached pickup</button>
-                <button className="d-ghost" disabled={busy} onClick={() => run(() => api.tripAction(current.id, 'cancel'))}>Cancel</button>
               </div>
             )}
             {current.status === 'DRIVER_ASSIGNED' && atPickup && (
@@ -202,6 +201,10 @@ function Dashboard({ profile, onLogout }: { profile: Profile; onLogout: () => vo
                 <input inputMode="numeric" autoFocus maxLength={4} value={otp} placeholder="• • • •"
                        onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))} />
                 <button className="d-primary" disabled={busy || otp.length !== 4}>Start ride</button>
+                <button type="button" className="d-ghost" disabled={busy}
+                        onClick={() => { if (confirm('Cancel this ride because the rider did not come?')) void run(() => api.reportNoShow(current.id, profile.id)); }}>
+                  Rider didn't come
+                </button>
               </form>
             )}
             {current.status === 'IN_PROGRESS' && (
@@ -234,7 +237,7 @@ function Dashboard({ profile, onLogout }: { profile: Profile; onLogout: () => vo
         <div className="d-stats">
           <div><small>Today's earnings</small><b>{fmtMoney(earnings)}</b></div>
           <div><small>Rides today</small><b>{todays.length}</b></div>
-          <div><small>Rating</small><b>★ {profile.rating.toFixed(1)}</b></div>
+          <div><small>Rating</small><b>★ {(me?.rating ?? profile.rating).toFixed(1)}</b></div>
         </div>
         <button className="d-logout" onClick={() => { void api.setStatus(profile.id, 'OFFLINE').catch(() => {}); onLogout(); }}>Log out</button>
       </section>

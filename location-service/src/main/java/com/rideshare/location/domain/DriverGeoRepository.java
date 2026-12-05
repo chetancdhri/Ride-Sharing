@@ -25,10 +25,12 @@ import java.util.Set;
 /**
  * Redis layout:
  * <pre>
- *   drivers:geo:{CAR|BIKE}   GEO set (sorted set of geohash scores) of AVAILABLE drivers only
+ *   drivers:geo:{TYPE}       GEO set (sorted set of geohash scores) of AVAILABLE drivers only, per vehicle type
  *   drivers:heartbeat        ZSET driverId -> last ping epoch millis (drives stale eviction)
- *   driver:{id}              HASH status, vehicleType, lat, lon, rating, lastSeen, currentTrip
+ *   driver:{id}              HASH status, vehicleType, lat, lon, rating, ratingSum, ratingCount, name,
+ *                            vehicleNumber, lastSeen, currentTrip
  *   trip-ended:{tripId}      tombstone (TTL) so a late ride.matched for a finished trip is ignored
+ *   trip-rated:{tripId}      marker (TTL) so a redelivered rating is counted once
  * </pre>
  * Only AVAILABLE drivers live in the GEO set, so a GEOSEARCH never has to wade through busy drivers.
  * The hash is the source of truth: searches re-check status, so a GEO entry that briefly survives a
@@ -74,6 +76,28 @@ public class DriverGeoRepository {
             return 1
             """, Long.class);
 
+    /**
+     * Folds one rider rating into the driver's average. The driver's starting rating counts as one prior
+     * vote, so a new driver's first 1-star review doesn't sink them to 1.0.
+     * KEYS: driver hash, rated marker. ARGV: stars, marker TTL seconds.
+     * Returns the new average x100, -1 for an unknown driver, -2 for a rating already counted.
+     */
+    private static final DefaultRedisScript<Long> ADD_RATING = new DefaultRedisScript<>("""
+            if redis.call('EXISTS', KEYS[1]) == 0 then return -1 end
+            if not redis.call('SET', KEYS[2], '1', 'NX', 'EX', ARGV[2]) then return -2 end
+            local count = tonumber(redis.call('HGET', KEYS[1], 'ratingCount') or '0')
+            local sum = tonumber(redis.call('HGET', KEYS[1], 'ratingSum') or '0')
+            if count == 0 then
+              sum = tonumber(redis.call('HGET', KEYS[1], 'rating') or '5')
+              count = 1
+            end
+            count = count + 1
+            sum = sum + tonumber(ARGV[1])
+            local avg100 = math.floor(sum * 100 / count + 0.5)
+            redis.call('HSET', KEYS[1], 'ratingCount', count, 'ratingSum', sum, 'rating', string.format('%.2f', avg100 / 100))
+            return avg100
+            """, Long.class);
+
     private final StringRedisTemplate redis;
     private final LocationProperties props;
     private final Clock clock;
@@ -109,7 +133,8 @@ public class DriverGeoRepository {
                 "lat", Double.toString(lat),
                 "lon", Double.toString(lon),
                 "lastSeen", Long.toString(now)));
-        if (rating != null) {
+        // The app may send a starting rating; once riders have rated the driver, their average wins.
+        if (rating != null && !Boolean.TRUE.equals(redis.opsForHash().hasKey(key, "ratingCount"))) {
             fields.put("rating", Double.toString(rating));
         }
         if (name != null && !name.isBlank()) {
@@ -195,6 +220,16 @@ public class DriverGeoRepository {
     }
 
     public enum TransitionResult { APPLIED, STALE, UNKNOWN_DRIVER }
+
+    /** Adds a rider's rating; returns the new average, or empty if the driver is unknown or it was a duplicate. */
+    public Optional<Double> addRating(String driverId, String tripId, int stars) {
+        if (stars < 1 || stars > 5) {
+            throw new IllegalArgumentException("stars must be 1-5, got " + stars);
+        }
+        Long avg100 = redis.execute(ADD_RATING, List.of(driverKey(driverId), "trip-rated:" + tripId),
+                Integer.toString(stars), Long.toString(30L * 24 * 3600));
+        return avg100 == null || avg100 < 0 ? Optional.empty() : Optional.of(avg100 / 100.0);
+    }
 
     /** Marks the driver BUSY on this trip, unless the trip has already ended (late/reordered event). */
     public TransitionResult assignTrip(String driverId, String tripId) {

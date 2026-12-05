@@ -147,4 +147,16 @@ class DriverGeoRepositoryRedisTest {
         assertThat(all.get(1).stale()).isFalse();
         assertThat(all.get(1).latitude()).isEqualTo(12.978);
     }
+
+    @Test
+    void ratingsAverageInOnceAndOverrideTheAppValue() {
+        repo.updateLocation("d1", VehicleType.AUTO, 12.975, 77.606, 4.0);
+        assertThat(repo.addRating("d1", "t1", 5)).contains(4.5);      // (4.0 prior + 5) / 2
+        assertThat(repo.addRating("d1", "t1", 5)).isEmpty();          // redelivered event: counted once
+        assertThat(repo.addRating("d1", "t2", 3)).contains(4.0);      // (4 + 5 + 3) / 3
+        assertThat(repo.addRating("ghost", "t3", 5)).isEmpty();
+
+        repo.updateLocation("d1", VehicleType.AUTO, 12.975, 77.606, 4.9); // app still sends its own value
+        assertThat(repo.find("d1").orElseThrow().rating()).isEqualTo(4.0);
+    }
 }

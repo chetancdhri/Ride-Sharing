@@ -3,6 +3,14 @@
 A full-stack ride-hailing platform built for Indian cities (demo city: Bengaluru). Travellers book a **Bike taxi,
 Auto, Mini or Prime Sedan**, see fares in **₹**, share a **4-digit ride OTP** with the driver, and pay by **Cash or UPI**.
 Drivers (partners) have their own app, with duty on/off, OTP-gated ride start and "collect cash" at the drop.
+Travellers sign in with their mobile number and rate the driver after the ride.
+
+**Quick start (macOS Intel or Apple Silicon, or Linux; no Docker or Homebrew needed):**
+```bash
+./run.sh          # first run downloads Java, Maven, Node, Redis and Kafka into ~/.safar (about 10 minutes)
+```
+Then open <http://localhost:5173/> (traveller), <http://localhost:5173/driver/> (driver) and
+<http://localhost:5173/admin/> (admin). Ctrl-C stops everything. See [Running](#running) for details.
 - **Backend:** four Spring Boot 3 / Java 21 microservices. They use Redis GEO for driver geo-indexing,
   gRPC and REST for synchronous calls, Kafka for events, and Resilience4j to keep working when a dependency fails.
 - **Frontend:** three separate React + TypeScript portals: the **traveller app** (`/`), the **partner app for drivers**
@@ -35,7 +43,7 @@ Drivers (partners) have their own app, with duty on/off, OTP-gated ride start an
 | **location-service** | Driver geo-index (`GEOADD`/`GEOSEARCH`), heartbeats, availability | Serves gRPC `FindNearbyDrivers`. Publishes `driver.location`. Consumes `ride.matched`, `trip.ended` |
 | **pricing-service** | Fare tariffs, per-zone demand/supply windows, surge multipliers | Serves REST quotes. Consumes `ride.requested`, `driver.location` |
 | **matching-service** | Driver ranking, reservation locks, match idempotency | gRPC to location. Consumes `ride.requested`, `trip.ended`. Publishes `ride.matched` / `ride.match-failed` |
-| **trip-service** | Trip/order lifecycle (rider-facing API) | REST to pricing. Publishes `ride.requested`, `trip.ended`. Consumes match results |
+| **trip-service** | Trip lifecycle, OTP, ratings; trips stored in Redis | REST to pricing. Publishes `ride.requested`, `trip.ended`, `trip.rated`. Consumes match results |
 | **common** | `location.proto`, event records, topic names, geohash, shared Kafka error handling | — |
 
 Vehicle types (`BIKE`, `AUTO`, `CAB` = Mini, `SEDAN` = Prime Sedan) have separate geo indexes and separate
@@ -61,9 +69,9 @@ Three separate apps built from one Vite multi-page project, sharing only the API
 
 | Portal | URL | What it does |
 |---|---|---|
-| **Safar, traveller app** | `/` | "Where to?" pickup and drop from popular Bengaluru places, or tap the map. Every ride option (Bike, Auto, Mini, Prime Sedan) with its ₹ fare, how many minutes away the nearest driver is, and a *Peak* tag. Pay by UPI or Cash. While searching it animates; once assigned it shows the **OTP**, the driver's name, ★ rating and **number plate**, and the vehicle moving on the map. At the end it shows what to pay. Ride history. |
-| **Safar Partner, driver app** | `/driver/` | Mobile-first, dark. Sign up with name, +91 mobile number, vehicle type and registration (e.g. `KA 05 AB 4321`). Go **on duty / off duty**; the app sends GPS every 8 s (tap the map to move, as a demo). A new ride shows pickup, drop, fare and payment. *Reached pickup* → enter the rider's **OTP** → *Start ride* → *Reached drop* → *End ride* → **"Collect cash ₹123"** or **"Paid via UPI"**. Today's earnings, rides and rating. |
-| **Safar Admin** | `/admin/` | Drivers online per vehicle type, rides in progress, completed rides and gross fares in ₹, peak pricing. Health of all 4 services and live **circuit-breaker** state. A live map of Bengaluru per vehicle type with a **peak-pricing heatmap** by geohash zone, a **demand spike** load test, and tables of zones, rides and drivers. |
+| **Safar, traveller app** | `/` | "Where to?" pickup and drop from popular Bengaluru places, or tap the map. Every ride option (Bike, Auto, Mini, Prime Sedan) with its ₹ fare, how many minutes away the nearest driver is, and a *Peak* tag. Pay by UPI or Cash. While searching it animates; once assigned it shows the **OTP**, the driver's name, ★ rating and **number plate**, and the vehicle moving on the map. At the end it shows what to pay and asks for a **1–5 star rating**. Sign-in with name and +91 mobile number; ride history follows the number. |
+| **Safar Partner, driver app** | `/driver/` | Mobile-first, dark. Sign up with name, +91 mobile number, vehicle type and registration (e.g. `KA 05 AB 4321`). Go **on duty / off duty**; the app sends GPS every 8 s (tap the map to move, as a demo). A new ride shows pickup, drop, fare and payment. *Reached pickup* → enter the rider's **OTP** → *Start ride* → *Reached drop* → *End ride* → **"Collect cash ₹123"** or **"Paid via UPI"**. If the rider never turns up, *Rider didn't come* cancels the ride and frees the driver. Today's earnings, rides and the rating riders gave. |
+| **Safar Admin** | `/admin/` | Drivers online per vehicle type, rides in progress, completed rides and gross fares in ₹, peak pricing. Health of all 4 services and live **circuit-breaker** state. A live map of Bengaluru per vehicle type with a **peak-pricing heatmap** by geohash zone, a **demand spike** load test, and tables of zones, rides (with ratings and cancel reasons) and drivers. |
 
 **Fleet simulator** (`frontend/sim/fleet.mjs`). A small Node script that stands in for 21 driver phones (8 autos,
 5 bikes, 5 Minis, 3 sedans) with Indian names and KA plates. Every 2 s it sends each driver's GPS ping through
@@ -89,6 +97,14 @@ surge uses a single-hue sequential ramp with a legend.
    removes them from the GEO set, and publishes a supply update. pricing-service sees supply drop.
 4. `complete` / `cancel` publishes `trip.ended`. location-service makes the driver available again, and
    matching-service releases the reservation.
+5. The rider rates the trip: `trip.rated` (key = driverId). location-service folds it into the driver's average
+   with a Lua script, counting each trip once; matching ranks drivers by that average.
+
+**Trip storage.** Trips are JSON in Redis (`trip:{id}`, plus sorted-set indexes per rider and per driver and a set of
+active trips), so they survive restarts and every trip-service replica sees the same data. Updates are optimistic:
+read, apply the state-machine change, then a Lua compare-and-set on the trip's `version` writes the trip and its
+indexes together; a concurrent writer makes it retry on the fresh copy. Set `TRIPS_STORE=memory` to keep them in
+process instead.
 
 ## Geo-indexing (location-service)
 
@@ -123,6 +139,8 @@ it can never return a busy or stale driver.
 | Caller bugs | `INVALID_ARGUMENT` / 4xx are **not retried, not counted** by the breaker, and not hidden by a fallback |
 | Pricing down | Fallback: local ₹ tariff per vehicle type, surge 1.0, `estimated: true`. Booking keeps working |
 | Location down | Matching publishes `ride.match-failed{LOCATION_SERVICE_UNAVAILABLE}`, so the rider gets an answer instead of a hung trip |
+| Matching down | A sweeper fails bookings with no answer after 45 s (`MATCH_TIMEOUT`). If matching catches up later, the late `ride.matched` for the finished trip hands the driver straight back |
+| Restart | Trips live in Redis (AOF on with `run.sh`), Kafka offsets are committed after processing, drivers re-register with their next ping |
 | Breaker health | Shown in `/actuator/health`, with `allow-health-indicator-to-fail: false` so an open breaker doesn't get the pod restarted |
 | Poison messages | `DefaultErrorHandler`: exponential retries, then `<topic>.DLT`. Malformed JSON goes straight to the DLT |
 
@@ -142,7 +160,21 @@ it can never return a busy or stale driver.
 
 ## Running
 
-### Option A: Docker
+### Option A: one command (recommended)
+```bash
+./run.sh            # start everything; Ctrl-C stops it
+./run.sh status     # what is running
+./run.sh stop       # stop anything left running
+NO_SIM=1 ./run.sh   # without the simulated drivers
+SKIP_BUILD=1 ./run.sh   # reuse the jars from the last build
+```
+It works on macOS (Intel and Apple Silicon) and Linux. It uses Java 21+, Maven, Node 18+ and Redis from your PATH
+if you have them, and otherwise downloads them once into `~/.safar` (no sudo). Kafka always goes there. On a Mac,
+Redis is compiled once from source, which needs Apple's command-line tools: if the script asks, run
+`xcode-select --install` and start it again. It then starts Redis and Kafka (data kept in `~/.safar`), builds the
+services, starts them (logs in `.run/logs/`), and runs the web portals with the driver simulator.
+
+### Option B: Docker
 ```bash
 docker compose up --build
 open http://localhost:3000          # traveller app
@@ -151,27 +183,19 @@ open http://localhost:3000/admin/   # admin console
 ./scripts/demo.sh                   # optional API walkthrough, needs curl + jq
 ```
 
-### Option B: Mac without Docker (Homebrew)
+### Option C: by hand
+With Redis on 6379 and Kafka on 9092 already running:
 ```bash
-brew install openjdk@21 maven node redis kafka jq
-brew services start redis
-brew services start kafka           # KRaft broker on localhost:9092
-
-mvn install                         # builds everything, runs the tests
+mvn install
 for s in location pricing matching trip; do
   java -jar $s-service/target/$s-service-1.0.0-SNAPSHOT.jar > /tmp/$s.log 2>&1 &
 done
-
-cd frontend && npm install && npm run dev   # web server + fleet simulator
+cd frontend && npm install && npm run dev   # web server + fleet simulator on http://localhost:5173
 ```
-Then open <http://localhost:5173/> (traveller), <http://localhost:5173/driver/> (partner) and
-<http://localhost:5173/admin/> (admin). Use two browser windows, or one normal and one private, to be the traveller
-and the driver at the same time. `npm run dev:web` starts the web server without the simulator.
+Use two browser windows, or one normal and one private, to be the traveller and the driver at the same time.
 
-Stop the services with `kill $(jobs -p)` (or `pkill -f service-1.0.0-SNAPSHOT.jar`).
-
-`mvn test` runs 40 tests. `DriverGeoRepositoryRedisTest` needs a Redis at `REDIS_HOST:REDIS_PORT`
-(it uses database 15) and is skipped if none is reachable.
+`mvn test` runs 49 tests. The Redis tests (`DriverGeoRepositoryRedisTest`, database 15, and
+`RedisTripRepositoryTest`, database 14) need a Redis at `REDIS_HOST:REDIS_PORT` and are skipped if none is reachable.
 
 ### API sketch
 
@@ -196,7 +220,10 @@ POST :8080/api/v1/trips  {"riderId":"r1","vehicleType":"AUTO","paymentMethod":"U
 GET  :8080/api/v1/trips/{id}             # includes the OTP (traveller's view)
 GET  :8080/api/v1/trips?riderId=..&driverId=..&active=true   # with driverId the OTP is hidden
 POST :8080/api/v1/trips/{id}/start       {"otp":"4722"}      # 422 on a wrong OTP
-POST :8080/api/v1/trips/{id}/complete | cancel
+POST :8080/api/v1/trips/{id}/complete
+POST :8080/api/v1/trips/{id}/cancel                          # rider cancels before the ride starts
+POST :8080/api/v1/trips/{id}/cancel      {"driverId":"d1"}   # assigned driver reports a rider no-show
+POST :8080/api/v1/trips/{id}/rating      {"stars":5}         # once, after COMPLETED
 
 # Admin
 GET  :8080/actuator/circuitbreakers     GET :8083/actuator/circuitbreakerevents
@@ -204,7 +231,8 @@ GET  :8080/actuator/circuitbreakers     GET :8083/actuator/circuitbreakerevents
 
 ## What a production version would add
 
-- **Persistence + transactional outbox** for trips (Postgres + Debezium) instead of the in-memory store and the publish-after-save step.
+- **A relational store + transactional outbox** for trips (Postgres + Debezium) instead of Redis and the publish-after-save step.
+- **Real authentication**: SMS OTP login for travellers and drivers and signed tokens on every API call; today the sign-in only identifies you.
 - **Driver offer/accept loop** with a timeout and fallback to the next candidate, instead of auto-assignment. Batch matching over many requests at once (Hungarian / min-cost flow).
 - **Push updates** (WebSocket/SSE) instead of the web app polling every 1–2 s.
 - An **API gateway / BFF** with auth in front of the services; the web app currently reaches them through a path-routing proxy.

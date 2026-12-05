@@ -65,6 +65,10 @@ public class LocationService {
         return result;
     }
 
+    public java.util.Optional<Double> addRating(String driverId, String tripId, int stars) {
+        return repository.addRating(driverId, tripId, stars);
+    }
+
     public java.util.Optional<DriverView> find(String driverId) {
         return repository.find(driverId);
     }

@@ -71,6 +71,11 @@ curl -sf -X POST "$TRIP/api/v1/trips/$rid/complete" | jq -c '{status, fare: .far
 sleep 1
 curl -sf "$LOC/api/v1/drivers/nearby?lat=$PLAT&lon=$PLON&radiusKm=5&vehicleType=AUTO" | jq -c '[.[].driverId]'
 
+step "Traveller rates the driver 5 stars -> trip.rated -> location-service updates the average"
+curl -sf -X POST "$TRIP/api/v1/trips/$rid/rating" -H 'Content-Type: application/json' -d '{"stars":5}' | jq -c '{status, rating}'
+sleep 1
+curl -sf "$LOC/api/v1/drivers/$(jq -r .driverId <<<"$ride")" | jq -c '{driverId, rating}'
+
 step "Illegal transition is rejected (409)"
 curl -s -o /dev/null -w "  complete an already-completed trip -> HTTP %{http_code}\n" -X POST "$TRIP/api/v1/trips/$rid/complete"
 
