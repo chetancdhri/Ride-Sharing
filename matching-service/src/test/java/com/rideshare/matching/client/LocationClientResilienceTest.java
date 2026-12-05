@@ -54,7 +54,7 @@ class LocationClientResilienceTest {
         @Bean
         MatchingProperties matchingProperties() {
             return new MatchingProperties(List.of(2.0), 10, Duration.ofSeconds(60), 1.0, 25, "unused",
-                    Duration.ofMillis(500));
+                    Duration.ofMillis(500), Duration.ofSeconds(20), 3);
         }
 
         @Bean(destroyMethod = "shutdownNow")

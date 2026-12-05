@@ -268,7 +268,11 @@ function RideStatus({ trip, driver, driverPos, onCancel, onDone }: {
       <div className="r-status">
         <div className="r-searching"><span /><span /><span /></div>
         <h2 className="r-big">Finding your {v.name}…</h2>
-        <p className="muted">Connecting you to the nearest {v.driverNoun.toLowerCase()}.</p>
+        <p className="muted">{trip.offer
+          ? trip.offer.attempt > 1
+            ? `The first ${v.driverNoun.toLowerCase()} couldn't take it. Asking another one nearby…`
+            : `Your request is with a nearby ${v.driverNoun.toLowerCase()}. Waiting for them to accept…`
+          : `Connecting you to the nearest ${v.driverNoun.toLowerCase()}.`}</p>
         <button className="r-secondary" onClick={onCancel}>Cancel ride</button>
       </div>
     );

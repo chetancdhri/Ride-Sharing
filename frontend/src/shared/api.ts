@@ -24,6 +24,8 @@ export interface Trip {
   failureReason: string | null;
   /** Stars (1-5) the rider gave after the ride. */
   rating: number | null;
+  /** While REQUESTED: the driver the ride is offered to, who has until expiresAt to accept. */
+  offer: { driverId: string; distanceKm: number; etaMinutes: number; expiresAt: string; attempt: number } | null;
   createdAt: string; updatedAt: string; version: number;
 }
 
@@ -63,15 +65,27 @@ export class ApiError extends Error {
   }
 }
 
+const serviceOf = (path: string) =>
+  path.includes('/trips') ? 'The trip service' : path.includes('/drivers') ? 'The location service'
+    : path.includes('/pricing') ? 'The pricing service' : 'A Safar service';
+
 async function http<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
-    ...init,
-    headers: init?.body ? { 'Content-Type': 'application/json', ...init?.headers } : init?.headers,
-  });
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      ...init,
+      headers: init?.body ? { 'Content-Type': 'application/json', ...init?.headers } : init?.headers,
+    });
+  } catch {
+    throw new ApiError('Cannot reach Safar. Is ./run.sh still running?', 0);
+  }
   const text = await res.text();
-  const body = text ? JSON.parse(text) : undefined;
+  let body: any;
+  try { body = text ? JSON.parse(text) : undefined; } catch { body = undefined; }
   if (!res.ok) {
-    throw new ApiError(body?.detail ?? body?.title ?? `${res.status} ${res.statusText}`, res.status);
+    // The dev proxy answers 500/502/504 with no JSON when a service is down.
+    if (res.status >= 500 && !body) throw new ApiError(`${serviceOf(path)} is not running. Restart ./run.sh.`, res.status);
+    throw new ApiError(body?.detail ?? body?.message ?? body?.title ?? body?.error ?? `${res.status} ${res.statusText}`, res.status);
   }
   return body as T;
 }
@@ -95,6 +109,12 @@ export const api = {
     http<Trip[]>(`/api/v1/trips?${qs(f)}`),
   tripAction: (id: string, action: 'complete' | 'cancel') =>
     http<Trip>(`/api/v1/trips/${id}/${action}`, { method: 'POST' }),
+  /** Ride requests currently offered to this driver. */
+  offers: (driverId: string) => http<Trip[]>(`/api/v1/trips?${qs({ offeredTo: driverId })}`),
+  acceptRide: (id: string, driverId: string) =>
+    http<Trip>(`/api/v1/trips/${id}/accept`, { method: 'POST', body: JSON.stringify({ driverId }) }),
+  declineRide: (id: string, driverId: string) =>
+    http<Trip>(`/api/v1/trips/${id}/decline`, { method: 'POST', body: JSON.stringify({ driverId }) }),
   /** The assigned driver reports that the rider never came to the pickup. */
   reportNoShow: (id: string, driverId: string) =>
     http<Trip>(`/api/v1/trips/${id}/cancel`, { method: 'POST', body: JSON.stringify({ driverId }) }),

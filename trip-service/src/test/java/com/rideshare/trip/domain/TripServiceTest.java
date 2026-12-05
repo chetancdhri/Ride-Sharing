@@ -110,4 +110,58 @@ class TripServiceTest {
         verify(kafka).send(eq(Topics.TRIP_RATED), eq("d1"), payload.capture());
         assertThat(EventJson.read(payload.getValue(), com.rideshare.common.events.TripRatedEvent.class).stars()).isEqualTo(4);
     }
+
+    private static com.rideshare.common.events.RideOfferedEvent offer(String driver, java.time.Instant expires) {
+        return new com.rideshare.common.events.RideOfferedEvent("e1", java.time.Instant.now(), "t1", driver, 1.5, 4, expires, 1);
+    }
+
+    @Test
+    void acceptingAnOfferAssignsTheDriverAndAnnouncesTheMatch() {
+        when(kafka.send(anyString(), anyString(), anyString())).thenReturn(new CompletableFuture<>());
+        repo.save(TripTest.requested());
+        service.onOffered(offer("d1", java.time.Instant.now().plusSeconds(20)));
+        assertThat(service.offersFor("d1")).extracting(Trip::id).containsExactly("t1");
+        assertThat(service.offersFor("d2")).isEmpty();
+
+        Trip t = service.accept("t1", "d1");
+
+        assertThat(t.status()).isEqualTo(TripStatus.DRIVER_ASSIGNED);
+        assertThat(t.pickupEtaMinutes()).isEqualTo(4);
+        ArgumentCaptor<String> payload = ArgumentCaptor.forClass(String.class);
+        verify(kafka).send(eq(Topics.RIDE_MATCHED), eq("t1"), payload.capture());
+        assertThat(EventJson.read(payload.getValue(), com.rideshare.common.events.RideMatchedEvent.class).driverId()).isEqualTo("d1");
+    }
+
+    @Test
+    void declineAndExpiryHandTheTripBackToMatching() {
+        when(kafka.send(anyString(), anyString(), anyString())).thenReturn(new CompletableFuture<>());
+        repo.save(TripTest.requested());
+        service.onOffered(offer("d1", java.time.Instant.now().plusSeconds(20)));
+        service.decline("t1", "d1");
+        service.onOffered(offer("d2", java.time.Instant.now().minusSeconds(1))); // already expired
+        service.expireOffers();
+
+        ArgumentCaptor<String> payload = ArgumentCaptor.forClass(String.class);
+        verify(kafka, org.mockito.Mockito.times(2)).send(eq(Topics.OFFER_DECLINED), eq("t1"), payload.capture());
+        var reasons = payload.getAllValues().stream()
+                .map(p -> EventJson.read(p, com.rideshare.common.events.OfferDeclinedEvent.class))
+                .map(e -> e.driverId() + ":" + e.reason()).toList();
+        assertThat(reasons).containsExactly("d1:DECLINED", "d2:EXPIRED");
+        assertThat(repo.findById("t1").orElseThrow().status()).isEqualTo(TripStatus.REQUESTED);
+    }
+
+    @Test
+    void cancellingWhileOfferedFreesTheOfferedDriver() {
+        when(kafka.send(anyString(), anyString(), anyString())).thenReturn(new CompletableFuture<>());
+        repo.save(TripTest.requested());
+        service.onOffered(offer("d1", java.time.Instant.now().plusSeconds(20)));
+
+        service.cancel("t1");
+
+        ArgumentCaptor<String> payload = ArgumentCaptor.forClass(String.class);
+        verify(kafka).send(eq(Topics.TRIP_ENDED), eq("t1"), payload.capture());
+        assertThat(EventJson.read(payload.getValue(), TripEndedEvent.class).driverId()).isEqualTo("d1");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.accept("t1", "d1"))
+                .isInstanceOf(OfferNotAvailableException.class);
+    }
 }

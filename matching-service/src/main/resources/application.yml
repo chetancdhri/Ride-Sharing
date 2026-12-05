@@ -1,6 +1,9 @@
 server:
   port: 8083
 spring:
+  mvc:
+    problemdetails:
+      enabled: true          # every 4xx/5xx says why, as RFC 7807 JSON
   application:
     name: matching-service
   data:
@@ -25,6 +28,8 @@ spring:
 matching:
   search-radii-km: [2, 5, 10]
   candidate-limit: 10
+  offer-timeout: 20s          # a driver has this long to accept a ride
+  max-offers: 3               # drivers tried before telling the rider no one is available
   lock-ttl: 120s
   rating-weight: 1.0
   eta-speed-kmh: 25

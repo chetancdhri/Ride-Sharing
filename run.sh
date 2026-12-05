@@ -4,6 +4,7 @@
 #   ./run.sh           install what is missing, start Redis + Kafka + 4 services + web portals + driver simulator
 #   ./run.sh stop      stop everything this script started (including Redis and Kafka)
 #   ./run.sh status    show what is running
+#   ./run.sh doctor    collect a diagnostic report (ports, versions, errors) to paste when asking for help
 #
 # Works on macOS (Intel and Apple Silicon) and Linux. Tools it cannot find on your PATH (Java 21, Maven,
 # Node, Redis, Kafka) are downloaded once into ~/.safar (override with SAFAR_HOME). Nothing needs sudo.
@@ -28,6 +29,30 @@ ok()   { printf '\033[1;32m✓ %s\033[0m\n' "$*"; }
 die()  { printf '\033[1;31m✗ %s\033[0m\n' "$*" >&2; exit 1; }
 
 port_open() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+pid_on_port() { lsof -nP -iTCP:"$1" -sTCP:LISTEN -t 2>/dev/null | head -1; }
+cmd_full() { ps -ww -o command= -p "$1" 2>/dev/null; }
+cmd_of() { cmd_full "$1" | cut -c1-160; }   # for messages
+
+# A port is busy. If our own kind of process holds it (an older run of this project), stop it so the fresh
+# build is what runs: old services do not understand the current API and answer 400 Bad Request.
+# Anything else holding the port is someone else's program: say which, and stop.
+free_port() { # port pattern label
+  port_open "$1" || return 0
+  local pid cmd
+  pid="$(pid_on_port "$1")"
+  cmd="$( [ -n "$pid" ] && cmd_full "$pid" )"
+  if [ -n "$pid" ] && printf '%s' "$cmd" | grep -Eq "$2"; then
+    say "Stopping an old $3 on port $1 (pid $pid) so the new version can start"
+    kill "$pid" 2>/dev/null || true
+    for _ in $(seq 1 30); do port_open "$1" || return 0; sleep 0.5; done
+    kill -9 "$pid" 2>/dev/null || true; sleep 1
+    port_open "$1" && die "Could not stop pid $pid on port $1. Run:  kill -9 $pid   and try again."
+    return 0
+  fi
+  die "Port $1 is needed for $3 but another program is using it:
+     $(printf '%s' "${cmd:-unknown program (pid ${pid:-?})}" | cut -c1-160)
+   Quit that program (or run:  kill ${pid:-<pid>}) and run ./run.sh again."
+}
 port_of() { case "$1" in location) echo 8081;; pricing) echo 8082;; matching) echo 8083;; trip) echo 8080;; esac; }
 
 case "$(uname -s)" in
@@ -61,14 +86,20 @@ ensure_java() {
     export JAVA_HOME; return
   fi
   local home
-  home="$(ls -d "$TOOLS"/jdk-21*/Contents/Home "$TOOLS"/jdk-21* 2>/dev/null | head -1 || true)"
-  if [ -z "$home" ] || [ ! -x "$home/bin/java" ]; then
-    local a=$ARCH; [ "$a" = arm64 ] && a=aarch64
-    download "https://api.adoptium.net/v3/binary/latest/$JDK_VERSION/ga/$OS/$a/jdk/hotspot/normal/eclipse" "$TOOLS/jdk.tar.gz"
-    tar xzf "$TOOLS/jdk.tar.gz" -C "$TOOLS" && rm "$TOOLS/jdk.tar.gz"
-    home="$(ls -d "$TOOLS"/jdk-21*/Contents/Home "$TOOLS"/jdk-21* 2>/dev/null | head -1)"
+  home="$(dirname "$(dirname "$(find "$TOOLS/jdk21" -maxdepth 5 -type f -path '*/bin/java' 2>/dev/null | head -1)")")"
+  if [ ! -x "$home/bin/java" ]; then
+    local a=$ARCH a2=$ARCH os2=$OS
+    [ "$a" = arm64 ] && a=aarch64 && a2=aarch64
+    [ "$OS" = mac ] && os2=macos
+    rm -rf "$TOOLS/jdk21" && mkdir -p "$TOOLS/jdk21"
+    # Eclipse Temurin first, Amazon Corretto if that site is unreachable: both are free OpenJDK 21 builds.
+    if ! (download "https://api.adoptium.net/v3/binary/latest/$JDK_VERSION/ga/$OS/$a/jdk/hotspot/normal/eclipse" "$TOOLS/jdk.tar.gz"); then
+      download "https://corretto.aws/downloads/latest/amazon-corretto-$JDK_VERSION-$a2-$os2-jdk.tar.gz" "$TOOLS/jdk.tar.gz"
+    fi
+    tar xzf "$TOOLS/jdk.tar.gz" -C "$TOOLS/jdk21" && rm "$TOOLS/jdk.tar.gz"
+    home="$(dirname "$(dirname "$(find "$TOOLS/jdk21" -maxdepth 5 -type f -path '*/bin/java' | head -1)")")"
+    [ -x "$home/bin/java" ] || die "Java download did not contain a JDK; delete $TOOLS/jdk21 and try again."
   fi
-  [ -d "$home/Contents/Home" ] && home="$home/Contents/Home"
   export JAVA_HOME="$home"
 }
 
@@ -129,7 +160,10 @@ ensure_kafka() {
 
 # ---------------------------------------------------------------- infrastructure
 start_redis() {
-  if port_open 6379; then ok "Redis already running on 6379"; return; fi
+  if port_open 6379; then
+    if "$REDIS_CLI" -p 6379 ping 2>/dev/null | grep -q PONG; then ok "Redis already running on 6379"; return; fi
+    free_port 6379 "redis-server" "Redis"
+  fi
   mkdir -p "$TOOLS/redis-data"
   # appendonly: trips are stored in Redis, so they survive a restart of Redis too.
   "$REDIS_SERVER" --port 6379 --daemonize yes --dir "$TOOLS/redis-data" --appendonly yes \
@@ -140,7 +174,11 @@ start_redis() {
 }
 
 start_kafka() {
-  if port_open 9092; then ok "Kafka already running on 9092"; return; fi
+  if port_open 9092; then
+    if printf '%s' "$(cmd_full "$(pid_on_port 9092)")" | grep -q "kafka"; then ok "Kafka already running on 9092"; return; fi
+    free_port 9092 "kafka\\.Kafka" "Kafka"
+  fi
+  free_port 9093 "kafka\\.Kafka" "Kafka controller"
   local cfg="$TOOLS/kafka-server.properties" base="$KAFKA_DIR/config/server.properties" standalone="--standalone"
   # Kafka 3.x keeps its KRaft config in config/kraft/; Kafka 4.x is KRaft-only and formats with --standalone.
   if [ -f "$KAFKA_DIR/config/kraft/server.properties" ]; then base="$KAFKA_DIR/config/kraft/server.properties"; standalone=""; fi
@@ -165,9 +203,12 @@ build() {
 }
 
 start_services() {
+  # Always run the build we just made: any older copy of a service is stopped first.
+  free_port 9090 "service-1\\.0\\.0-SNAPSHOT\\.jar" "location-service (gRPC)"
   for s in $SERVICES; do
-    local port; port=$(port_of "$s")
-    if port_open "$port"; then ok "$s-service already running on $port"; continue; fi
+    free_port "$(port_of "$s")" "service-1\\.0\\.0-SNAPSHOT\\.jar" "$s-service"
+  done
+  for s in $SERVICES; do
     "$JAVA_HOME/bin/java" -Xmx384m -jar "$ROOT/$s-service/target/$s-service-1.0.0-SNAPSHOT.jar" \
       > "$LOGS/$s-service.log" 2>&1 &
     echo $! > "$RUN/$s.pid"
@@ -178,13 +219,55 @@ start_services() {
     for _ in $(seq 1 120); do
       curl -sf "http://127.0.0.1:$port/actuator/health" >/dev/null 2>&1 && break
       if [ -f "$RUN/$s.pid" ] && ! kill -0 "$(cat "$RUN/$s.pid")" 2>/dev/null; then
-        tail -20 "$LOGS/$s-service.log"; die "$s-service crashed, full log: $LOGS/$s-service.log"
+        show_errors "$LOGS/$s-service.log"; die "$s-service crashed, full log: $LOGS/$s-service.log"
       fi
       sleep 1
     done
-    curl -sf "http://127.0.0.1:$port/actuator/health" >/dev/null || die "$s-service not healthy, see $LOGS/$s-service.log"
+    curl -sf "http://127.0.0.1:$port/actuator/health" >/dev/null \
+      || { show_errors "$LOGS/$s-service.log"; die "$s-service did not become healthy, full log: $LOGS/$s-service.log"; }
     ok "$s-service up on $port"
   done
+}
+
+show_errors() { # log file: the lines that explain a failure, not 200 lines of startup noise
+  echo "---- $(basename "$1") ----"
+  grep -E "ERROR|Exception|Caused by|APPLICATION FAILED|Description:|Action:|already in use" "$1" 2>/dev/null | grep -v "^\s*at " | tail -15 \
+    || tail -20 "$1"
+  echo "----"
+}
+
+# End-to-end check through the same APIs the apps use. A failure here prints the server's own answer,
+# which says exactly what is wrong.
+smoke_test() {
+  say "Checking the backend"
+  local out
+  out="$(curl -s -w ' HTTP%{http_code}' "http://127.0.0.1:8082/api/v1/pricing/quote?pickupLat=12.9755&pickupLon=77.6068&dropoffLat=12.9352&dropoffLon=77.6245&vehicleType=AUTO")"
+  case "$out" in *'"currency":"INR"'*HTTP200) ;; *) die "Fare quote failed: $out" ;; esac
+  out="$(curl -s -w ' HTTP%{http_code}' "http://127.0.0.1:8081/api/v1/drivers/nearby?lat=12.9755&lon=77.6068&radiusKm=5&vehicleType=AUTO")"
+  case "$out" in *HTTP200) ;; *) die "Driver search failed: $out" ;; esac
+  out="$(curl -s -w ' HTTP%{http_code}' "http://127.0.0.1:8080/api/v1/trips?limit=1")"
+  case "$out" in *HTTP200) ;; *) die "Trip service failed: $out" ;; esac
+  ok "Backend check passed (fares in ₹, drivers, trips)"
+}
+
+doctor() {
+  local f="$RUN/doctor.txt"
+  {
+    echo "== system";  uname -a; sw_vers 2>/dev/null || true
+    echo "== tools";   for t in java mvn node npm redis-server curl lsof; do printf '%-13s %s\n' "$t" "$(command -v $t || echo '-')"; done
+    ls -d "$TOOLS"/* 2>/dev/null
+    echo "== ports"
+    for p in 6379 9092 9093 9090 8080 8081 8082 8083 5173; do
+      if port_open $p; then pid="$(pid_on_port $p)"; printf '%-5s in use  pid %-6s %s\n' "$p" "${pid:--}" "$(cmd_of "${pid:-0}")"
+      else printf '%-5s free\n' "$p"; fi
+    done
+    echo "== health"
+    for p in 8080 8081 8082 8083; do printf '%s  %s\n' "$p" "$(curl -s --max-time 3 "http://127.0.0.1:$p/actuator/health" | cut -c1-120)"; done
+    echo "== errors in logs"
+    for l in "$LOGS"/*.log "$LOGS"/kafka/server.log; do [ -f "$l" ] && show_errors "$l"; done
+  } > "$f" 2>&1
+  cat "$f"
+  echo; ok "Saved to $f: paste it into the chat if you need help."
 }
 
 frontend_deps() {
@@ -217,13 +300,36 @@ status() {
   done
 }
 
+other_run() { # pid of a run.sh started earlier that is still running, if any
+  local pid; pid="$(cat "$RUN/run.pid" 2>/dev/null || true)"
+  [ -n "$pid" ] && [ "$pid" != "$$" ] && kill -0 "$pid" 2>/dev/null && cmd_full "$pid" | grep -q "run.sh" && echo "$pid"
+  return 0
+}
+
+stop_other_run() {
+  local pid pgid; pid="$(other_run)"
+  [ -n "$pid" ] || return 0
+  say "Stopping the ./run.sh running in another window (pid $pid)"
+  pgid="$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' ')"
+  if [ "$pgid" = "$pid" ]; then kill -TERM -- "-$pid" 2>/dev/null || true   # its whole terminal job
+  else pkill -TERM -P "$pid" 2>/dev/null || true; kill -TERM "$pid" 2>/dev/null || true; fi
+  for _ in $(seq 1 40); do kill -0 "$pid" 2>/dev/null || return 0; sleep 0.5; done
+}
+
 mkdir -p "$TOOLS" "$LOGS"
 case "${1:-start}" in
-  stop)   stop_all; exit 0 ;;
+  stop)   stop_other_run; stop_all; exit 0 ;;
   status) status; exit 0 ;;
+  doctor) doctor; exit 0 ;;
   start)  ;;
-  *) die "Usage: ./run.sh [start|stop|status]" ;;
+  *) die "Usage: ./run.sh [start|stop|status|doctor]" ;;
 esac
+
+if [ -n "$(other_run)" ]; then
+  die "Safar is already running in another Terminal window (pid $(other_run)).
+   Use that one, or stop it with Ctrl-C there (or run:  ./run.sh stop) and start again."
+fi
+echo $$ > "$RUN/run.pid"
 
 command -v curl >/dev/null || die "curl is required"
 ensure_java; ensure_maven; ensure_node; ensure_redis; ensure_kafka
@@ -234,14 +340,20 @@ start_redis
 start_kafka
 build
 start_services
+smoke_test
 frontend_deps
+pkill -f "sim/fleet.mjs" 2>/dev/null || true   # an old simulator would drive with stale code
+free_port 5173 "vite" "the web server"
 
 cleanup() {
   echo
   say "Shutting down (Redis and Kafka keep your data in $TOOLS)"
   stop_all
+  rm -f "$RUN/run.pid"
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 cat <<EOF
 

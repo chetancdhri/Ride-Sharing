@@ -97,6 +97,8 @@ function Dashboard({ profile, onLogout }: { profile: Profile; onLogout: () => vo
   const { data: trips } = usePoll(() => api.trips({ driverId: profile.id, limit: 100 }), 1500, [profile.id]);
 
   const current = trips?.find((t) => t.status === 'DRIVER_ASSIGNED' || t.status === 'IN_PROGRESS');
+  const { data: offers } = usePoll(() => api.offers(profile.id), 1000, [profile.id]);
+  const offer = !current ? offers?.[0] : undefined;
   const today = new Date().toDateString();
   const todays = trips?.filter((t) => t.status === 'COMPLETED' && new Date(t.updatedAt).toDateString() === today) ?? [];
   const earnings = todays.reduce((s, t) => s + t.fare.totalFare, 0);
@@ -167,7 +169,11 @@ function Dashboard({ profile, onLogout }: { profile: Profile; onLogout: () => vo
       </div>
 
       <section className="d-sheet">
-        {summary ? (
+        {offer && !summary ? (
+          <RideRequest trip={offer} pos={pos} busy={busy} error={error}
+                       onAccept={() => run(() => api.acceptRide(offer.id, profile.id))}
+                       onDecline={() => run(() => api.declineRide(offer.id, profile.id))} />
+        ) : summary ? (
           <div className="d-card d-summary">
             <div className="d-kicker">Ride completed</div>
             <h2>{summary.paymentMethod === 'CASH' ? 'Collect cash from rider' : 'Paid via UPI'}</h2>
@@ -241,6 +247,47 @@ function Dashboard({ profile, onLogout }: { profile: Profile; onLogout: () => vo
         </div>
         <button className="d-logout" onClick={() => { void api.setStatus(profile.id, 'OFFLINE').catch(() => {}); onLogout(); }}>Log out</button>
       </section>
+    </div>
+  );
+}
+
+/** The ride request card every ride-hailing driver knows: where, how much, and a countdown to accept. */
+function RideRequest({ trip, pos, busy, error, onAccept, onDecline }: {
+  trip: Trip; pos: GeoPoint | null; busy: boolean; error?: string; onAccept: () => void; onDecline: () => void;
+}) {
+  const expires = new Date(trip.offer!.expiresAt).getTime();
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { const id = setInterval(() => setNow(Date.now()), 250); return () => clearInterval(id); }, []);
+  const total = 20_000;
+  const left = Math.max(0, expires - now);
+  const toPickup = pos ? haversineKm(pos, trip.pickup) : trip.offer!.distanceKm;
+  const tripKm = haversineKm(trip.pickup, trip.dropoff);
+  const R = 26, C = 2 * Math.PI * R;
+  return (
+    <div className="d-card d-request">
+      <div className="d-request-head">
+        <div>
+          <div className="d-kicker">New {vehicle(trip.vehicleType).name} request</div>
+          <div className="d-amount">{fmtMoney(trip.fare.totalFare)}</div>
+          <div className="d-muted">{trip.paymentMethod === 'UPI' ? 'UPI' : 'Cash'} · {fmtKm(tripKm)} trip
+            {trip.fare.surgeMultiplier > 1 && <span className="d-peak"> · ⚡ {trip.fare.surgeMultiplier.toFixed(1)}×</span>}</div>
+        </div>
+        <svg className="d-timer" width="64" height="64" viewBox="0 0 64 64" aria-label={`${Math.ceil(left / 1000)} seconds left`}>
+          <circle cx="32" cy="32" r={R} className="d-timer-track" />
+          <circle cx="32" cy="32" r={R} className="d-timer-bar" strokeDasharray={C}
+                  strokeDashoffset={C * (1 - left / total)} transform="rotate(-90 32 32)" />
+          <text x="32" y="38" textAnchor="middle">{Math.ceil(left / 1000)}</text>
+        </svg>
+      </div>
+      <div className="d-trip">
+        <div className="d-leg"><span className="d-dot pickup" /><div><small>PICKUP · {fmtKm(toPickup)} away</small>{placeName(trip.pickup)}</div></div>
+        <div className="d-leg"><span className="d-dot drop" /><div><small>DROP</small>{placeName(trip.dropoff)}</div></div>
+      </div>
+      <div className="d-actions d-request-actions">
+        <button className="d-ghost" disabled={busy} onClick={onDecline}>Decline</button>
+        <button className="d-primary d-accept" disabled={busy || left === 0} onClick={onAccept}>Accept</button>
+      </div>
+      {error && <p className="d-error">{error}</p>}
     </div>
   );
 }

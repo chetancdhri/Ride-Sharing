@@ -68,3 +68,16 @@ body { background: #000; color: var(--d-text); }
 .d-stats b { font-size: 18px; }
 .d-logout { background: none; border: 0; color: var(--d-muted); text-decoration: underline; cursor: pointer; align-self: center; }
 .d-app .leaflet-container { background-color: #1e1f1d; background-image: linear-gradient(#2a2b28 1px, transparent 1px), linear-gradient(90deg, #2a2b28 1px, transparent 1px); }
+
+/* incoming ride request */
+.d-request { border: 2px solid var(--d-yellow); box-shadow: 0 0 0 6px rgba(255, 198, 26, .12); animation: d-pop .25s ease-out; }
+@keyframes d-pop { from { transform: translateY(12px); opacity: 0; } to { transform: none; opacity: 1; } }
+.d-request-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.d-request .d-amount { font-size: 34px; margin: 2px 0; text-align: left; }
+.d-peak { color: var(--d-yellow); font-weight: 700; }
+.d-timer-track { fill: none; stroke: var(--d-line); stroke-width: 5; }
+.d-timer-bar { fill: none; stroke: var(--d-yellow); stroke-width: 5; stroke-linecap: round; transition: stroke-dashoffset .25s linear; }
+.d-timer text { fill: var(--d-text); font-weight: 800; font-size: 18px; }
+.d-request-actions { display: grid; grid-template-columns: 1fr 2fr; gap: 10px; }
+.d-request-actions button { margin-top: 12px; }
+.d-accept { background: var(--d-green); color: #052e14; }

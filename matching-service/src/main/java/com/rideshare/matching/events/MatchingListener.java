@@ -1,5 +1,6 @@
 package com.rideshare.matching.events;
 
+import com.rideshare.common.events.OfferDeclinedEvent;
 import com.rideshare.common.events.RideRequestedEvent;
 import com.rideshare.common.events.Topics;
 import com.rideshare.common.events.TripEndedEvent;
@@ -24,6 +25,11 @@ public class MatchingListener {
     @KafkaListener(topics = Topics.RIDE_REQUESTED, concurrency = "${matching.listener-concurrency:3}")
     public void onRideRequested(String payload) {
         matchingService.match(EventJson.read(payload, RideRequestedEvent.class));
+    }
+
+    @KafkaListener(topics = Topics.OFFER_DECLINED, concurrency = "${matching.listener-concurrency:3}")
+    public void onOfferDeclined(String payload) {
+        matchingService.onOfferDeclined(EventJson.read(payload, OfferDeclinedEvent.class));
     }
 
     /** Free the driver right away instead of waiting for the reservation TTL. */

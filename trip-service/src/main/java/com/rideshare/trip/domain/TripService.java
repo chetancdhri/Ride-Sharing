@@ -1,5 +1,8 @@
 package com.rideshare.trip.domain;
 
+import com.rideshare.common.events.OfferDeclinedEvent;
+import com.rideshare.common.events.RideMatchedEvent;
+import com.rideshare.common.events.RideOfferedEvent;
 import com.rideshare.common.events.RideRequestedEvent;
 import com.rideshare.common.events.Topics;
 import com.rideshare.common.events.TripEndedEvent;
@@ -64,7 +67,7 @@ public class TripService {
         FareQuote fare = pricingClient.quote(vehicleType, pickup, dropoff);
         Instant now = clock.instant();
         Trip trip = repository.save(new Trip(UUID.randomUUID().toString(), riderId, vehicleType, pickup,
-                dropoff, TripStatus.REQUESTED, fare, paymentMethod, otp, null, null, null, null, now, now, 0));
+                dropoff, TripStatus.REQUESTED, fare, paymentMethod, otp, null, null, null, null, null, now, now, 0));
 
         var event = new RideRequestedEvent(UUID.randomUUID().toString(), now, trip.id(), riderId, vehicleType,
                 pickup.lat(), pickup.lon(), dropoff.lat(), dropoff.lon(), fare.surgeMultiplier());
@@ -108,8 +111,86 @@ public class TripService {
     /** The rider cancels any time before the ride starts. */
     public Trip cancel(String tripId) {
         Trip trip = change(tripId, t -> t.cancel(CancelReason.RIDER_CANCELLED.name(), clock.instant()));
-        publishEnded(trip, TripEndedEvent.Outcome.CANCELLED);
+        // Cancelled while still offered: the offered driver must be freed too.
+        publishEnded(trip.driverId() == null && trip.offer() != null ? trip.withDriver(trip.offer().driverId()) : trip,
+                TripEndedEvent.Outcome.CANCELLED);
         return trip;
+    }
+
+    /** Trips currently offered to this driver, waiting for them to accept or decline. */
+    public java.util.List<Trip> offersFor(String driverId) {
+        Instant now = clock.instant();
+        return repository.search(null, null, true, 200).stream()
+                .filter(t -> t.status() == TripStatus.REQUESTED && t.offer() != null
+                        && driverId.equals(t.offer().driverId()) && !t.offer().expired(now))
+                .toList();
+    }
+
+    /** Applies ride.offered from matching. */
+    public void onOffered(RideOfferedEvent e) {
+        var current = repository.findById(e.tripId());
+        if (current.isEmpty()) {
+            log.warn("ride.offered for unknown trip {}", e.tripId());
+            return;
+        }
+        Trip t = current.get();
+        if (t.status().isTerminal()) {
+            // The rider cancelled, or the booking timed out, while matching was choosing: free the driver.
+            publishEnded(t.withDriver(e.driverId()), TripEndedEvent.Outcome.CANCELLED);
+            return;
+        }
+        if (t.offer() != null && t.offer().driverId().equals(e.driverId())) {
+            return; // duplicate delivery
+        }
+        Offer offer = new Offer(e.driverId(), e.distanceKm(), e.etaMinutes(), e.expiresAt(), e.attempt());
+        try {
+            repository.update(e.tripId(), x -> x.offerTo(offer, clock.instant()));
+            log.info("Trip {} offered to driver {} (offer {})", e.tripId(), e.driverId(), e.attempt());
+        } catch (IllegalTransitionException ex) {
+            log.warn("Ignoring ride.offered: {}", ex.getMessage());
+        }
+    }
+
+    /** The driver accepts in time: assigned, and ride.matched tells location-service to mark them BUSY. */
+    public Trip accept(String tripId, String driverId) {
+        Trip trip = change(tripId, t -> t.acceptOffer(driverId, clock.instant()));
+        var event = new RideMatchedEvent(UUID.randomUUID().toString(), clock.instant(), trip.id(), driverId, 0, 0,
+                0, trip.pickupEtaMinutes());
+        kafka.send(Topics.RIDE_MATCHED, trip.id(), EventJson.write(event));
+        log.info("Driver {} accepted trip {}", driverId, tripId);
+        return trip;
+    }
+
+    /** The driver says no: matching offers the trip to the next driver. */
+    public Trip decline(String tripId, String driverId) {
+        Trip trip = change(tripId, t -> t.withdrawOffer(driverId, clock.instant()));
+        publishDeclined(tripId, driverId, OfferDeclinedEvent.Reason.DECLINED);
+        return trip;
+    }
+
+    /** Offers nobody answered in time go to the next driver. */
+    @Scheduled(fixedDelayString = "PT1S", initialDelayString = "PT5S")
+    public void expireOffers() {
+        Instant now = clock.instant();
+        for (Trip t : repository.search(null, null, true, 200)) {
+            if (t.status() != TripStatus.REQUESTED || t.offer() == null || !t.offer().expired(now)) {
+                continue;
+            }
+            String driverId = t.offer().driverId();
+            try {
+                repository.update(t.id(), x -> x.offer() != null && x.offer().driverId().equals(driverId)
+                        && x.status() == TripStatus.REQUESTED ? x.withdrawOffer(driverId, clock.instant()) : x);
+                publishDeclined(t.id(), driverId, OfferDeclinedEvent.Reason.EXPIRED);
+                log.info("Driver {} did not answer the offer for trip {} in time", driverId, t.id());
+            } catch (RuntimeException e) {
+                log.warn("Could not expire offer on trip {}: {}", t.id(), e.getMessage());
+            }
+        }
+    }
+
+    private void publishDeclined(String tripId, String driverId, OfferDeclinedEvent.Reason reason) {
+        kafka.send(Topics.OFFER_DECLINED, tripId,
+                EventJson.write(new OfferDeclinedEvent(UUID.randomUUID().toString(), clock.instant(), tripId, driverId, reason)));
     }
 
     /**
@@ -146,9 +227,10 @@ public class TripService {
     public void expireUnmatched() {
         Instant cutoff = clock.instant().minus(matchTimeout);
         for (Trip t : repository.search(null, null, true, 200)) {
-            if (t.status() == TripStatus.REQUESTED && t.createdAt().isBefore(cutoff)) {
+            // A live offer means matching is working: drivers get their full time to answer.
+            if (t.status() == TripStatus.REQUESTED && t.offer() == null && t.updatedAt().isBefore(cutoff)) {
                 try {
-                    repository.update(t.id(), x -> x.status() == TripStatus.REQUESTED
+                    repository.update(t.id(), x -> x.status() == TripStatus.REQUESTED && x.offer() == null
                             ? x.fail(CancelReason.MATCH_TIMEOUT.name(), clock.instant()) : x);
                     log.warn("Trip {} got no match result within {}; marked NO_DRIVER_FOUND", t.id(), matchTimeout);
                 } catch (RuntimeException e) {

@@ -12,6 +12,7 @@ import java.time.Instant;
  * @param failureReason why the trip did not happen: a matching failure, or who cancelled (RIDER_CANCELLED,
  *                      RIDER_NO_SHOW)
  * @param rating        stars (1-5) the rider gave the driver after a completed trip
+ * @param offer         while REQUESTED: the driver the trip is currently offered to
  */
 public record Trip(
         String id,
@@ -27,6 +28,7 @@ public record Trip(
         Integer pickupEtaMinutes,
         String failureReason,
         Integer rating,
+        Offer offer,
         Instant createdAt,
         Instant updatedAt,
         long version) {
@@ -40,7 +42,34 @@ public record Trip(
 
     public Trip assign(String driver, int etaMinutes, Instant at) {
         Trip t = transition(TripStatus.DRIVER_ASSIGNED, at);
-        return t.copy(t.status, otp, driver, etaMinutes, null, rating, at, t.version);
+        return t.copy(t.status, otp, driver, etaMinutes, null, rating, at, t.version).withOffer(null);
+    }
+
+    /** Matching offered the trip to a driver; the trip stays REQUESTED until they accept. */
+    public Trip offerTo(Offer newOffer, Instant at) {
+        if (status != TripStatus.REQUESTED) {
+            throw new IllegalTransitionException("Trip " + id + " is " + status + ", it cannot be offered");
+        }
+        return copy(status, otp, driverId, pickupEtaMinutes, failureReason, rating, at, version + 1).withOffer(newOffer);
+    }
+
+    /** The offered driver accepts in time: they are assigned. */
+    public Trip acceptOffer(String driver, Instant at) {
+        if (status != TripStatus.REQUESTED || offer == null || !offer.driverId().equals(driver)) {
+            throw new OfferNotAvailableException("This ride is no longer available");
+        }
+        if (offer.expired(at)) {
+            throw new OfferNotAvailableException("This ride request has expired");
+        }
+        return assign(driver, offer.etaMinutes(), at);
+    }
+
+    /** The offered driver declines, or the offer ran out. */
+    public Trip withdrawOffer(String driver, Instant at) {
+        if (status != TripStatus.REQUESTED || offer == null || !offer.driverId().equals(driver)) {
+            throw new OfferNotAvailableException("This ride is no longer offered to you");
+        }
+        return copy(status, otp, driverId, pickupEtaMinutes, failureReason, rating, at, version + 1).withOffer(null);
     }
 
     public Trip start(String enteredOtp, Instant at) {
@@ -50,6 +79,7 @@ public record Trip(
         return transition(TripStatus.IN_PROGRESS, at);
     }
 
+    /** The offer (if any) is kept, so the service can release the driver it was offered to. */
     public Trip cancel(String reason, Instant at) {
         Trip t = transition(TripStatus.CANCELLED, at);
         return t.copy(t.status, otp, driverId, pickupEtaMinutes, reason, rating, at, t.version);
@@ -57,7 +87,7 @@ public record Trip(
 
     public Trip fail(String reason, Instant at) {
         Trip t = transition(TripStatus.NO_DRIVER_FOUND, at);
-        return t.copy(t.status, otp, null, null, reason, rating, at, t.version);
+        return t.copy(t.status, otp, null, null, reason, rating, at, t.version).withOffer(null);
     }
 
     /** The rider rates the driver once, after a completed trip. */
@@ -87,6 +117,11 @@ public record Trip(
     private Trip copy(TripStatus newStatus, String newOtp, String newDriver, Integer eta, String reason,
                       Integer newRating, Instant at, long newVersion) {
         return new Trip(id, riderId, vehicleType, pickup, dropoff, newStatus, fare, paymentMethod, newOtp, newDriver,
-                eta, reason, newRating, createdAt, at, newVersion);
+                eta, reason, newRating, offer, createdAt, at, newVersion);
+    }
+
+    private Trip withOffer(Offer newOffer) {
+        return new Trip(id, riderId, vehicleType, pickup, dropoff, status, fare, paymentMethod, otp, driverId,
+                pickupEtaMinutes, failureReason, rating, newOffer, createdAt, updatedAt, version);
     }
 }

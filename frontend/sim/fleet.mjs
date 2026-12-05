@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Fleet simulator: stands in for the driver phones so the platform has live supply.
-// Every tick it sends each simulated driver's GPS ping (exactly what the Partner app does). Drivers who
-// get a ride drive to the pickup, take the OTP from the rider, drive to the drop and end the ride, all
+// Every tick it sends each simulated driver's GPS ping (exactly what the Partner app does). Drivers offered a
+// ride accept it after a moment (or decline about 1 in 10, set DECLINE_RATE). Drivers who get a ride drive to the pickup, take the OTP from the rider, drive to the drop and end the ride, all
 // through the same public APIs a real driver uses. Time is compressed: a ride takes about a minute.
 //
 //   node sim/fleet.mjs                    (TRIP_URL / LOCATION_URL override the service addresses)
@@ -19,6 +19,7 @@ const WANDER_KM_PER_TICK = 0.03;
 const WANDER_RADIUS_KM = 5;
 const BOARDING_TICKS = 3; // rider walks up and reads out the OTP
 const ALIGHT_TICKS = 2;   // rider pays and gets out
+const DECLINE_RATE = Number(process.env.DECLINE_RATE ?? 0.1); // share of ride offers a driver turns down
 
 const FIRST = ['Ramesh', 'Suresh', 'Manjunath', 'Venkatesh', 'Raju', 'Mahesh', 'Prakash', 'Nagaraj', 'Shivakumar',
   'Imran', 'Salim', 'Anil', 'Ravi', 'Kiran', 'Basavaraj', 'Lokesh', 'Arjun', 'Naveen', 'Santosh', 'Harish',
@@ -91,17 +92,30 @@ const ping = (d) => call('PUT', `${LOCATION}/api/v1/drivers/${d.id}/location`, {
 // ---- simulation
 let tick = 0;
 let rides = 0;
+let declined = 0;
 let lastError = '';
 
 async function step() {
   tick++;
   const active = await call('GET', `${TRIP}/api/v1/trips?active=true&limit=200`);
   const byDriver = new Map(active.filter((t) => t.driverId).map((t) => [t.driverId, t]));
+  const offers = new Map(active.filter((t) => t.status === 'REQUESTED' && t.offer).map((t) => [t.offer.driverId, t]));
   const work = [];
 
   for (const d of drivers) {
     const trip = byDriver.get(d.id);
-    if (!trip) {
+    const offer = offers.get(d.id);
+    if (!trip && offer) {
+      // A ride request pops up on the driver's phone: they look at it for a couple of seconds, then answer.
+      if (d.considering !== offer.id) {
+        d.considering = offer.id;
+      } else {
+        d.considering = null;
+        const answer = Math.random() < DECLINE_RATE ? 'decline' : 'accept';
+        if (answer === 'decline') declined++;
+        work.push(call('POST', `${TRIP}/api/v1/trips/${offer.id}/${answer}`, { driverId: d.id }));
+      }
+    } else if (!trip) {
       d.waited = 0;
       d.heading += (Math.random() - 0.5) * 50;
       if (haversineKm(d, CENTER) > WANDER_RADIUS_KM) {
@@ -130,7 +144,7 @@ async function step() {
   lastError = failed.length ? String(failed[0].reason?.message ?? failed[0].reason) : '';
   if (tick % 15 === 0 || failed.length) {
     const busy = byDriver.size;
-    console.log(`tick ${tick} · ${drivers.length} drivers · ${busy} on a ride · ${rides} rides completed`
+    console.log(`tick ${tick} · ${drivers.length} drivers · ${busy} on a ride · ${rides} rides completed · ${declined} offers declined`
       + (lastError ? ` · error: ${lastError}` : ''));
   }
 }

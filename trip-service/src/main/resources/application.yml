@@ -1,6 +1,9 @@
 server:
   port: 8080
 spring:
+  mvc:
+    problemdetails:
+      enabled: true          # every 4xx/5xx says why, as RFC 7807 JSON
   application:
     name: trip-service
   data:

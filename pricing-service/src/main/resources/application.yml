@@ -1,6 +1,9 @@
 server:
   port: 8082
 spring:
+  mvc:
+    problemdetails:
+      enabled: true          # every 4xx/5xx says why, as RFC 7807 JSON
   application:
     name: pricing-service
   data:

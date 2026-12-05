@@ -1,0 +1,21 @@
+{
+  // GitHub Codespaces / VS Code dev container: run Safar without installing anything on your computer.
+  // On GitHub: Code -> Codespaces -> Create codespace on main. When it opens, run ./run.sh in the terminal.
+  "name": "Safar ride-hailing",
+  "image": "mcr.microsoft.com/devcontainers/java:1-21-bookworm",
+  "features": {
+    "ghcr.io/devcontainers/features/java:1": { "version": "none", "installMaven": "true" },
+    "ghcr.io/devcontainers/features/node:1": { "version": "22" }
+  },
+  "postCreateCommand": "sudo apt-get update -qq && sudo apt-get install -y -qq redis-server lsof && cd frontend && npm install --no-audit --no-fund",
+  "postAttachCommand": "echo 'Run ./run.sh to start Safar, then open the forwarded port 5173.'",
+  "forwardPorts": [5173],
+  "portsAttributes": {
+    "5173": { "label": "Safar (traveller, /driver/, /admin/)", "onAutoForward": "openBrowser" },
+    "8080": { "onAutoForward": "silent" }, "8081": { "onAutoForward": "silent" },
+    "8082": { "onAutoForward": "silent" }, "8083": { "onAutoForward": "silent" },
+    "9090": { "onAutoForward": "silent" }, "9092": { "onAutoForward": "silent" },
+    "9093": { "onAutoForward": "silent" }, "6379": { "onAutoForward": "silent" }
+  },
+  "hostRequirements": { "cpus": 2, "memory": "8gb" }
+}

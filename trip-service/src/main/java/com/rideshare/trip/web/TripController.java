@@ -43,6 +43,9 @@ public class TripController {
     public record CancelRequest(String driverId) {
     }
 
+    public record DriverRequest(@NotBlank String driverId) {
+    }
+
     public record RatingRequest(@jakarta.validation.constraints.Min(1) @jakarta.validation.constraints.Max(5) int stars) {
     }
 
@@ -57,8 +60,12 @@ public class TripController {
     @GetMapping
     public java.util.List<Trip> search(@RequestParam(required = false) String riderId,
                                        @RequestParam(required = false) String driverId,
+                                       @RequestParam(required = false) String offeredTo,
                                        @RequestParam(required = false) Boolean active,
                                        @RequestParam(defaultValue = "50") int limit) {
+        if (offeredTo != null) {
+            return tripService.offersFor(offeredTo).stream().map(Trip::forDriver).toList();
+        }
         var trips = tripService.search(riderId, driverId, active, limit);
         // Driver app queries by driverId: never hand it the OTP it is supposed to ask the rider for.
         return driverId != null ? trips.stream().map(Trip::forDriver).toList() : trips;
@@ -85,6 +92,22 @@ public class TripController {
             return tripService.cancelByDriver(id, body.driverId()).forDriver();
         }
         return tripService.cancel(id);
+    }
+
+    /** The driver the trip is offered to takes it. 409 if the offer expired or went to someone else. */
+    @PostMapping("/{id}/accept")
+    public Trip accept(@PathVariable String id, @Valid @RequestBody DriverRequest body) {
+        return tripService.accept(id, body.driverId()).forDriver();
+    }
+
+    @PostMapping("/{id}/decline")
+    public Trip decline(@PathVariable String id, @Valid @RequestBody DriverRequest body) {
+        return tripService.decline(id, body.driverId()).forDriver();
+    }
+
+    @ExceptionHandler(com.rideshare.trip.domain.OfferNotAvailableException.class)
+    public ProblemDetail offerGone(com.rideshare.trip.domain.OfferNotAvailableException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
     }
 
     @PostMapping("/{id}/rating")
