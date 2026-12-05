@@ -254,7 +254,12 @@ build() {
   say "Building the services (first time downloads dependencies, a few minutes)"
   # Always compile for Java 21, the version this project targets and run.sh installs, even if a local edit,
   # MAVEN_OPTS or another tool asks for a newer one (that fails with "release version NN not supported").
-  (cd "$ROOT" && "$MVN" -q -DskipTests -Djava.version=21 -Dmaven.compiler.release=21 install) || die "Maven build failed.
+  # If a build fails, retry once from scratch: old output in */target (for example compiled by a newer Java,
+  # "class file has wrong version 69.0, should be 65.0") is never reused by an incremental build.
+  (cd "$ROOT" && "$MVN" -q -DskipTests -Djava.version=21 -Dmaven.compiler.release=21 install) || {
+    warn "Build failed; removing old build output and building again from scratch"
+    (cd "$ROOT" && "$MVN" -q -DskipTests -Djava.version=21 -Dmaven.compiler.release=21 clean install)
+  } || die "Maven build failed.
    If it says \"release version NN not supported\", your copy asks for a newer Java than 21: run
    git diff -- pom.xml '*/pom.xml'   and   git checkout -- pom.xml '*/pom.xml'   then ./run.sh again."
   ok "Services built"
