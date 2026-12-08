@@ -150,3 +150,13 @@
   .d-pitch { padding: 32px 24px; }
   .d-pitch h2 { font-size: 22px; }
 }
+
+/* While navigating, the turn banner owns the top of the map. */
+.d-map.navigating .d-gps { top: auto; right: auto; left: 12px; bottom: 52px; }
+@media (max-width: 900px) {
+  /* On a phone the navigation map gets most of the screen; the ride details are a scroll away. */
+  .d-map.navigating { height: 64vh; }
+  .nav-banner { top: 8px; left: 8px; right: 8px; }
+  .nav-dist { font-size: 21px; }
+  .nav-cam { bottom: 88px; right: 10px; }
+}

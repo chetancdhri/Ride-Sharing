@@ -58,6 +58,36 @@ class RoutingTest {
     }
 
     @Test
+    void parsesTurnByTurnStepsAndSendsHeading() throws Exception {
+        var path = new AtomicReference<String>();
+        var props = startOsrm("""
+                {"code":"Ok","routes":[{"distance":900.0,"duration":120.0,
+                 "geometry":{"type":"LineString","coordinates":[[77.60,12.90],[77.61,12.90],[77.61,12.91]]},
+                 "legs":[{"steps":[
+                   {"distance":500,"name":"MG Road","maneuver":{"type":"depart","location":[77.60,12.90]}},
+                   {"distance":400,"name":"Brigade Road","maneuver":{"type":"turn","modifier":"left","location":[77.61,12.90]}},
+                   {"distance":0,"name":"","maneuver":{"type":"notification","location":[77.61,12.905]}},
+                   {"distance":0,"name":"Brigade Road","maneuver":{"type":"arrive","location":[77.61,12.91]}}]}]}]}
+                """, path);
+        Route r = new OsrmClient(RestClient.builder(), props).route(12.90, 77.60, 12.91, 77.61, 90);
+
+        assertThat(path.get()).contains("steps=true").contains("bearings=90,60;");
+        assertThat(r.steps()).hasSize(3);
+        assertThat(r.steps().get(1).maneuver()).isEqualTo("turn-left");
+        assertThat(r.steps().get(1).instruction()).isEqualTo("Turn left onto Brigade Road");
+        assertThat(r.steps().get(1).lat()).isEqualTo(12.90);
+        assertThat(r.steps().get(2).maneuver()).isEqualTo("arrive");
+    }
+
+    @Test
+    void maneuverNamesCoverRoundaboutsAndGoogle() {
+        assertThat(Maneuvers.osrmInstruction("roundabout", "right", "Ring Road", 2))
+                .contains("2nd exit");
+        assertThat(Maneuvers.googleName("TURN_SLIGHT_LEFT")).isEqualTo("slight-left");
+        assertThat(Maneuvers.googleName("UTURN_RIGHT")).isEqualTo("uturn");
+    }
+
+    @Test
     void noRouteIsAnError() throws Exception {
         var props = startOsrm("{\"code\":\"NoRoute\",\"routes\":[]}", new AtomicReference<>());
         assertThatThrownBy(() -> new OsrmClient(RestClient.builder(), props).route(12.9, 77.6, 12.95, 77.62))
@@ -68,7 +98,7 @@ class RoutingTest {
     void fallsBackToEstimateWhenEngineAndCacheAreDown() {
         var props = new RoutingProperties(null, null, null, 0, 1.3, 22, null);
         OsrmClient osrm = mock(OsrmClient.class);
-        when(osrm.route(12.90, 77.60, 12.95, 77.60)).thenThrow(new IllegalStateException("connection refused"));
+        when(osrm.route(12.90, 77.60, 12.95, 77.60, null)).thenThrow(new IllegalStateException("connection refused"));
         StringRedisTemplate redis = mock(StringRedisTemplate.class);
         when(redis.opsForValue()).thenThrow(new IllegalStateException("redis down"));
 

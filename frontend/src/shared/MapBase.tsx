@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { MapContainer, TileLayer, useMap, useMapEvents } from 'react-leaflet';
@@ -7,6 +7,7 @@ import { INDIA_CENTER, INDIA_ZOOM } from './geo';
 import { useLocalStorage } from './hooks';
 import { GOOGLE_KEY, GoogleTiles, forgetGoogleSessions, useGoogleSession } from './googleTiles';
 import { iconSvg } from './Icon';
+import { attachRotation } from './rotation';
 
 // CARTO Voyager basemap (OpenStreetMap data): street names, house-level detail and landmarks across India,
 // at retina resolution. With VITE_CARTO_API_KEY (frontend/.env.local, never committed) the keyed endpoint is
@@ -69,7 +70,52 @@ export function useMapStyle() {
   return useLocalStorage<MapStyle>('safar.mapStyle2', () => 'streets');
 }
 
-export function MapBase({ children, center = INDIA_CENTER, zoom = INDIA_ZOOM, className }: {
+/** `rotatable`: the map can turn (heading-up navigation, see rotation.ts); north stays up otherwise. */
+export function MapBase(props: { children?: ReactNode; center?: GeoPoint; zoom?: number; className?: string; rotatable?: boolean }) {
+  return props.rotatable ? <RotatingMap {...props} /> : <MapView {...props} />;
+}
+
+/**
+ * The map inside a frame, as a square the size of the frame's diagonal (so it covers the frame at any angle)
+ * that rotation.ts turns. The square follows the frame's size.
+ */
+function RotatingMap({ className, ...props }: { children?: ReactNode; center?: GeoPoint; zoom?: number; className?: string }) {
+  const frame = useRef<HTMLDivElement>(null);
+  const rotor = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState<{ w: number; h: number }>();
+  useLayoutEffect(() => {
+    const el = frame.current!;
+    const measure = () => setSize((s) => (s && s.w === el.clientWidth && s.h === el.clientHeight ? s : { w: el.clientWidth, h: el.clientHeight }));
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const d = size ? Math.ceil(Math.hypot(size.w, size.h)) + 2 : 0;
+  return (
+    <div ref={frame} className={`map-frame ${className ?? ''}`}>
+      <div ref={rotor} className="map-rotor"
+           style={size ? { width: d, height: d, left: (size.w - d) / 2, top: (size.h - d) / 2 } : { inset: 0 }}>
+        {size && (
+          <MapView {...props}>
+            <RotationBinding rotor={rotor} frame={frame} size={d} />
+            {props.children}
+          </MapView>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function RotationBinding({ rotor, frame, size }: { rotor: React.RefObject<HTMLDivElement>; frame: React.RefObject<HTMLDivElement>; size: number }) {
+  const map = useMap();
+  useEffect(() => attachRotation(map, rotor.current!, frame.current!), [map, rotor, frame]);
+  // Keep the centre where it is when the frame changes size.
+  useEffect(() => { map.invalidateSize({ animate: false }); }, [map, size]);
+  return null;
+}
+
+function MapView({ children, center = INDIA_CENTER, zoom = INDIA_ZOOM, className }: {
   children?: ReactNode; center?: GeoPoint; zoom?: number; className?: string;
 }) {
   const [style, setStyle] = useMapStyle();

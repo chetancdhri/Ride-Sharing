@@ -71,6 +71,25 @@ class GoogleMapsTest {
     }
 
     @Test
+    void routeStepsAndHeadingGoToAndFromGoogle() throws Exception {
+        var props = fakeGoogle(Map.of("/directions/v2:computeRoutes", """
+                {"routes":[{"distanceMeters":900,"duration":"120s","polyline":{"encodedPolyline":"_p~iF~ps|U_ulLnnqC_mqNvxq`@"},
+                  "legs":[{"steps":[
+                    {"distanceMeters":500,"startLocation":{"latLng":{"latitude":38.5,"longitude":-120.2}},
+                     "navigationInstruction":{"maneuver":"DEPART","instructions":"Head north on MG Rd"}},
+                    {"distanceMeters":400,"startLocation":{"latLng":{"latitude":40.7,"longitude":-120.95}},
+                     "navigationInstruction":{"maneuver":"TURN_SLIGHT_LEFT","instructions":"Slight left onto\\nBrigade Rd"}}]}]}]}
+                """), "test-key");
+        Route r = new GoogleRoutesClient(RestClient.builder(), props).route(38.5, -120.2, 43.252, -126.453, 45);
+
+        assertThat(r.steps()).extracting(Route.Step::maneuver).containsExactly("depart", "slight-left", "arrive");
+        assertThat(r.steps().get(1).instruction()).isEqualTo("Slight left onto Brigade Rd");
+        assertThat(r.steps().get(2).lat()).isEqualTo(43.252);
+        assertThat(seen.get("/directions/v2:computeRoutes")).contains("\"heading\":45")
+                .contains("routes.legs.steps.navigationInstruction");
+    }
+
+    @Test
     void routesUseTrafficAwareGoogleRouteWithKeyInHeader() throws Exception {
         var props = fakeGoogle(Map.of("/directions/v2:computeRoutes", """
                 {"routes":[{"distanceMeters":5432,"duration":"901s","polyline":{"encodedPolyline":"_p~iF~ps|U_ulLnnqC_mqNvxq`@"}}]}

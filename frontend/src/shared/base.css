@@ -173,6 +173,45 @@ a { color: var(--brand); }
 .stop-drop { background: var(--drop); border-radius: 4px; }
 .route-flow { stroke-dasharray: 2 18; animation: flow 1.4s linear infinite; }
 
+/* Live vehicles (shared/nav.tsx): the arrow is turned in JS every frame, so no CSS transition on it. */
+.vm-icon { background: none; border: 0; }
+.vm { position: relative; width: 100%; height: 100%; display: grid; place-items: center; }
+.vm-rot { position: absolute; inset: 0; display: grid; place-items: center; will-change: transform; }
+.vm-nav svg { filter: drop-shadow(0 2px 4px rgba(15, 23, 42, .45)); }
+.vm-halo { position: absolute; width: 54px; height: 54px; border-radius: 50%; background: rgba(26, 86, 219, .16); animation: vm-pulse 2.4s ease-out infinite; }
+@keyframes vm-pulse { 0% { transform: scale(.7); opacity: 1; } 100% { transform: scale(1.25); opacity: 0; } }
+.vm-veh .veh { position: relative; z-index: 1; }
+.vm-pointer {
+  position: absolute; top: 0; left: 50%; margin-left: -7px; width: 0; height: 0;
+  border-left: 7px solid transparent; border-right: 7px solid transparent; border-bottom: 10px solid var(--ink);
+  filter: drop-shadow(0 -1px 1px rgba(255, 255, 255, .9));
+}
+
+/* Next-turn banner on the driver's navigation map */
+.nav-banner {
+  position: absolute; z-index: 600; top: 12px; left: 12px; right: 12px; max-width: 520px; margin: 0 auto;
+  background: #0b5d3b; color: #fff; border-radius: 14px; box-shadow: 0 8px 24px rgba(15, 23, 42, .28); overflow: hidden;
+  animation: fade .2s ease both;
+}
+.nav-main { display: flex; align-items: center; gap: 14px; padding: 12px 16px; }
+.nav-arrow { flex: none; width: 46px; height: 46px; display: grid; place-items: center; border-radius: 10px; background: rgba(255, 255, 255, .12); }
+.nav-text { display: flex; flex-direction: column; min-width: 0; }
+.nav-dist { font-size: 24px; font-weight: 700; line-height: 1.1; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+.nav-instr { font-size: 15px; font-weight: 500; opacity: .95; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.nav-sub { display: flex; justify-content: space-between; gap: 12px; align-items: center; padding: 7px 16px; background: #084a2f; font-size: 13px; }
+.nav-sub:empty { display: none; }
+.nav-then { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.nav-sub span:last-child { margin-left: auto; }
+
+/* Re-centre / overview buttons on the navigation map */
+.nav-cam {
+  position: absolute; z-index: 600; right: 12px; bottom: 96px; display: inline-flex; align-items: center; gap: 7px;
+  border: 1px solid var(--line-2); border-radius: 999px; padding: 9px 15px; font: inherit; font-size: 13px; font-weight: 600;
+  background: var(--surface); color: var(--brand); box-shadow: var(--shadow-lg); cursor: pointer;
+}
+.nav-cam:hover { background: var(--surface-2); }
+.nav-cam.primary { background: var(--brand); color: #fff; border-color: var(--brand); }
+
 .map-style-btn {
   display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line-2); border-radius: var(--radius-sm); padding: 7px 11px;
   font: inherit; font-size: 12px; font-weight: 600; background: var(--surface); color: var(--text); box-shadow: var(--shadow); cursor: pointer;
@@ -226,3 +265,8 @@ a { color: var(--brand); }
 .privacy-panel > .error { padding: 0 20px; }
 .privacy-confirm { width: 100%; display: flex; flex-direction: column; gap: 10px; }
 .privacy-actions { display: flex; gap: 8px; justify-content: flex-end; }
+
+/* A turning (heading-up) map: the frame clips, the square inside turns. See shared/rotation.ts. */
+.map-frame { position: relative; width: 100%; height: 100%; overflow: hidden; }
+.map-rotor { position: absolute; will-change: transform; }
+.map-frame.pickable .leaflet-container { cursor: crosshair; }

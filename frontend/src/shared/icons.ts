@@ -11,6 +11,9 @@ const GLYPHS: Record<VehicleType, string> = {
   BIKE: '<g fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5.5" cy="16" r="3.5"/><circle cx="18.5" cy="16" r="3.5"/><path d="M5.5 16 9.5 10h6l3 6M14 6h3l-1.5 4"/></g><path fill="#fff" d="M8.5 9.5h6.5l-1 3H10z"/>',
 };
 
+/** The white vehicle glyph (SVG content for a 24x24 viewBox). */
+export const driverGlyph = (type: VehicleType) => GLYPHS[type];
+
 export function driverColor(status: DriverStatus, stale = false) {
   if (stale || status === 'OFFLINE') return STATUS.neutral;
   return status === 'AVAILABLE' ? STATUS.good : STATUS.serious;

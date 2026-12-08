@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Marker, Tooltip } from 'react-leaflet';
 import { api, type GeoPoint, type Trip, type VehicleType } from '../shared/api';
-import { FitTo, MapBase, MapClick } from '../shared/MapBase';
-import { driverIcon, stopIcon } from '../shared/icons';
+import { MapBase, MapClick } from '../shared/MapBase';
+import { stopIcon } from '../shared/icons';
 import { fmtDate, fmtKm, fmtMoney, fmtTime, haversineKm, inIndia, placeName } from '../shared/geo';
 import { Segmented } from '../shared/ui';
 import { PlaceSearch, describe, useAddress } from '../shared/places';
@@ -11,7 +11,8 @@ import { useSession } from '../shared/auth';
 import { logOut } from '../shared/api';
 import { AccountPanel, LegalLinks, TermsCheck } from '../shared/privacy';
 import { useOtpLogin } from '../shared/login';
-import { MovingMarker, RouteLine, currentPosition, metres, pointAlong, useGps, useRoute } from '../shared/route';
+import { Connector, RouteLine, currentPosition, metres, pointAlong, useGps, useRoute } from '../shared/route';
+import { NavCamera, NextTurnBanner, VehicleMarker, useVehicleTrack, type CameraMode } from '../shared/nav';
 import { Circle } from 'react-leaflet';
 import { NumberPlate, VEHICLES, VehicleArt, vehicle } from '../shared/vehicles';
 import { Icon, Logo } from '../shared/Icon';
@@ -31,6 +32,9 @@ export default function DriverApp() {
   }
   return <Dashboard profile={profile} onLogout={() => void logOut()} onDeleted={() => setProfile(null)} />;
 }
+
+/** The demo drive's position updates (and the vehicle's glide between them). */
+const DEMO_TICK_MS = 1000;
 
 function Brand() {
   return <div className="d-brand"><Logo size={30} /><span>Safar</span><em>Partner</em></div>;
@@ -205,7 +209,9 @@ function Dashboard({ profile, onLogout, onDeleted }: { profile: Profile; onLogou
   const [gpsOn, setGpsOn] = useLocalStorage<boolean>('safar.gps', () => false);
   const gps = useGps(gpsOn);
   const gpsPos: GeoPoint | null = gpsOn && gps.fix ? { lat: gps.fix.lat, lon: gps.fix.lon } : null;
-  const pos = gpsPos ?? serverPos;
+  // Demo moves (map taps, the demo drive) show at once, before dispatch echoes them back.
+  const [demoPos, setDemoPos] = useState<GeoPoint | null>(null);
+  const pos = gpsPos ?? demoPos ?? serverPos;
   const lastSent = useRef<{ at: number; p: [number, number] }>();
   useEffect(() => {
     if (!gpsPos) return;
@@ -238,8 +244,8 @@ function Dashboard({ profile, onLogout, onDeleted }: { profile: Profile; onLogou
     setError(undefined);
     try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
   };
-  const moveTo = (p: GeoPoint) => run(() => api.ping(profile.id, p, profile.vehicleType,
-    { name: profile.name, vehicleNumber: profile.vehicleNumber, rating: profile.rating }));
+  const moveTo = (p: GeoPoint) => (setDemoPos(p), run(() => api.ping(profile.id, p, profile.vehicleType,
+    { name: profile.name, vehicleNumber: profile.vehicleNumber, rating: profile.rating })));
   const setDuty = (on: boolean) => run(async () => {
     if (on && pos) await moveTo(pos);
     await api.setStatus(profile.id, on ? 'AVAILABLE' : 'OFFLINE');
@@ -249,28 +255,74 @@ function Dashboard({ profile, onLogout, onDeleted }: { profile: Profile; onLogou
   const atPickup = current && pos ? haversineKm(pos, current.pickup) < 0.1 : false;
   const atDrop = current && pos ? haversineKm(pos, current.dropoff) < 0.1 : false;
   const target = current?.status === 'IN_PROGRESS' ? current.dropoff : current?.pickup;
-  const nav = useRoute(current ? pos : null, current ? target : null);
+  const track = useVehicleTrack();
+  const nav = useRoute(current ? pos : null, current ? target : null, { heading: track.current?.heading });
+  const moving = gpsOn && gps.fix?.speedKmh != null && gps.fix.speedKmh > 3;
+  const gpsHeading = moving && gps.fix?.heading != null && !Number.isNaN(gps.fix.heading) ? gps.fix.heading : null;
 
-  // Demo drive: without real GPS, the vehicle drives itself along the road route to the pickup or drop.
+  // Once dispatch has our demo move, the server position takes over again.
+  useEffect(() => {
+    if (demoPos && serverPos && metres([demoPos.lat, demoPos.lon], [serverPos.lat, serverPos.lon]) < 3 && !driving) setDemoPos(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serverPos?.lat, serverPos?.lon]);
+
+  // Demo drive: without real GPS, the vehicle drives itself along the road route to the pickup or drop,
+  // easing off for turns like a driver would.
   const [driving, setDriving] = useState(false);
-  const navRef = useRef(nav.ahead);
-  navRef.current = nav.ahead;
+  const navRef = useRef(nav);
+  navRef.current = nav;
   useEffect(() => { setDriving(false); }, [current?.id, current?.status, gpsOn]);
   useEffect(() => {
     if (!driving) return;
-    const path = navRef.current;
+    const path = navRef.current.ahead;
     if (!path || path.length < 2) { setDriving(false); return; }
-    const speed = { BIKE: 14, AUTO: 11, CAB: 13, SEDAN: 13 }[profile.vehicleType]; // m/s, a little brisk for the demo
+    const cruise = { BIKE: 14, AUTO: 11, CAB: 13, SEDAN: 13 }[profile.vehicleType]; // m/s, a little brisk for the demo
     let travelled = 0;
+    let speed = cruise * 0.4;
     const id = setInterval(() => {
-      travelled += speed;
+      const turnIn = navRef.current.progress?.next?.inMetres ?? Infinity;
+      const want = turnIn < 40 ? cruise * 0.45 : turnIn < 110 ? cruise * 0.7 : cruise;
+      speed += (want - speed) * 0.5;
+      travelled += speed * DEMO_TICK_MS / 1000;
       const { point, done } = pointAlong(path, travelled);
       void moveTo({ lat: point[0], lon: point[1] });
       if (done) setDriving(false);
-    }, 1000);
+    }, DEMO_TICK_MS);
     return () => clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [driving]);
+
+  // The camera: the whole route when a ride starts; as soon as the vehicle moves it follows heading-up, like a
+  // car navigator. Touching the map hands control to the driver; it re-centres itself after a quiet spell.
+  const [cam, setCam] = useState<CameraMode>('overview');
+  const legStart = useRef<GeoPoint | null>(null);
+  const choseOverview = useRef(false);
+  const legKey = `${current?.id ?? 'idle'}-${current?.status ?? ''}`;
+  useEffect(() => {
+    setCam('overview');
+    legStart.current = pos;
+    choseOverview.current = false;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [legKey]);
+  useEffect(() => {
+    if (!current || !pos || cam !== 'overview' || choseOverview.current) return;
+    if (!legStart.current) { legStart.current = pos; return; }
+    if (moving || metres([legStart.current.lat, legStart.current.lon], [pos.lat, pos.lon]) > 10) setCam('follow');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pos?.lat, pos?.lon, moving]);
+  const [touchedAt, setTouchedAt] = useState(0);
+  useEffect(() => {
+    if (cam !== 'free' || !current || choseOverview.current || !(driving || moving)) return;
+    const t = setTimeout(() => setCam('follow'), 12_000);
+    return () => clearTimeout(t);
+  }, [cam, touchedAt, current?.id, driving, moving]);
+  const onUserMove = () => {
+    setTouchedAt(Date.now());
+    if (cam !== 'free') setCam('free');
+  };
+  const shown: [number, number] | null = pos
+    ? (current && nav.progress?.snapped ? nav.progress.snapped : [pos.lat, pos.lon]) : null;
+  const tickMs = gpsPos ? 1000 : demoPos ? DEMO_TICK_MS : 1500;
 
   return (
     <div className="d-app">
@@ -298,26 +350,45 @@ function Dashboard({ profile, onLogout, onDeleted }: { profile: Profile; onLogou
 
       <div className="d-body">
 
-      <div className="d-map">
-        <MapBase zoom={14} center={pos ?? undefined} className="pickable">
+      <div className={`d-map ${current ? 'navigating' : ''}`}>
+        <MapBase zoom={14} center={pos ?? undefined} className="pickable" rotatable>
           <MapClick onClick={(p) => { if (!gpsOn) { setDriving(false); void moveTo(p); } }} />
-          <FitTo frameKey={`${current?.id ?? 'idle'}-${current?.status ?? ''}-${pos ? 'p' : ''}`}
-                 points={[pos, current?.pickup, current?.status === 'IN_PROGRESS' ? current.dropoff : null].filter(Boolean) as GeoPoint[]} />
-          {current && <RouteLine points={nav.ahead} color="#1a56db" estimated={nav.route?.source !== 'road'} weight={6} />}
+          <NavCamera track={track} mode={current ? cam : 'overview'} onUserMove={onUserMove}
+                     overviewKey={`${legKey}-${pos ? 'p' : ''}-${cam}`}
+                     overview={[pos, current ? target : null].filter(Boolean) as GeoPoint[]} />
+          {current && <RouteLine points={nav.ahead} color="#1a56db" estimated={nav.route?.source !== 'road'} weight={cam === 'follow' ? 8 : 6} />}
+          {current && <Connector points={nav.tail} />}
           {current && <Marker position={[current.pickup.lat, current.pickup.lon]} icon={stopIcon('pickup')}><Tooltip>Pickup · {placeName(current.pickup)}</Tooltip></Marker>}
           {current?.status === 'IN_PROGRESS' && <Marker position={[current.dropoff.lat, current.dropoff.lon]} icon={stopIcon('drop')}><Tooltip>Drop · {placeName(current.dropoff)}</Tooltip></Marker>}
           {gpsOn && gps.fix && <Circle center={[gps.fix.lat, gps.fix.lon]} radius={gps.fix.accuracy}
                                         pathOptions={{ color: '#1a56db', weight: 1, fillOpacity: 0.12 }} />}
-          {pos && <MovingMarker position={[pos.lat, pos.lon]} zIndexOffset={1000} duration={gpsPos ? 800 : 1500}
-                                icon={driverIcon(profile.vehicleType, onDuty ? '#0f172a' : '#94a3b8', true)}><Tooltip>You</Tooltip></MovingMarker>}
+          {shown && (
+            <VehicleMarker variant={current ? 'nav' : 'vehicle'} type={profile.vehicleType}
+                           color={current ? '#1a56db' : onDuty ? '#0f172a' : '#94a3b8'}
+                           position={shown} heading={gpsHeading ?? nav.progress?.roadBearing} path={nav.route?.points}
+                           duration={tickMs + 80} track={track}>
+              <Tooltip>You</Tooltip>
+            </VehicleMarker>
+          )}
         </MapBase>
-        <div className="d-map-hint">
-          {gpsOn
-            ? gps.error ?? (gps.fix ? `Live GPS · ±${Math.round(gps.fix.accuracy)} m` : 'Getting your GPS location…')
-            : `Tap the map to move your ${v.name.toLowerCase()} (demo)`}
-        </div>
+        {current && (
+          <NextTurnBanner next={nav.progress?.next} then={nav.progress?.then} minutes={nav.aheadMinutes} km={nav.aheadKm}
+                          fallback={`Head to the ${current.status === 'IN_PROGRESS' ? 'drop' : 'pickup'} · ${placeName(target!)}`} />
+        )}
+        {current && (cam === 'follow'
+          ? <button className="nav-cam" onClick={() => { choseOverview.current = true; setCam('overview'); }}>
+              <Icon name="route" size={16} />Overview</button>
+          : <button className="nav-cam primary" onClick={() => { choseOverview.current = false; setCam('follow'); }}>
+              <Icon name="navigation" size={16} />Re-centre</button>)}
+        {!current && (
+          <div className="d-map-hint">
+            {gpsOn
+              ? gps.error ?? (gps.fix ? `Live GPS · ±${Math.round(gps.fix.accuracy)} m` : 'Getting your GPS location…')
+              : `Tap the map to move your ${v.name.toLowerCase()} (demo)`}
+          </div>
+        )}
         <button className={`d-gps ${gpsOn ? 'on' : ''} ${gps.error ? 'bad' : ''}`} onClick={() => setGpsOn(!gpsOn)}
-                title="Use this phone's GPS as your location" aria-pressed={gpsOn}>
+                title={gps.error ?? "Use this phone's GPS as your location"} aria-pressed={gpsOn}>
           <Icon name="locate" size={15} />GPS {gpsOn ? 'on' : 'off'}
         </button>
       </div>

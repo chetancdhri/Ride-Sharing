@@ -52,6 +52,13 @@ export interface Quote {
 /** A drivable route from the routing engine; "estimate" is a straight line when the engine is unreachable. */
 export interface RoadRoute {
   distanceKm: number; durationMinutes: number; points: [number, number][]; source: 'road' | 'estimate';
+  /** Turn-by-turn manoeuvres (where the routing engine gives them), in driving order. */
+  steps?: RouteStep[];
+}
+
+/** One manoeuvre: where it happens, a short kind (turn-left, roundabout-right, arrive…) and the spoken text. */
+export interface RouteStep {
+  lat: number; lon: number; maneuver: string; instruction: string; road: string; distanceMeters: number;
 }
 
 export interface DriverView {
@@ -168,8 +175,10 @@ export const api = {
     http<Quote>(`/api/v1/pricing/quote?${qs({
       pickupLat: p.lat, pickupLon: p.lon, dropoffLat: d.lat, dropoffLon: d.lon, vehicleType: type,
     })}`),
-  route: (from: GeoPoint, to: GeoPoint) =>
-    http<RoadRoute>(`/api/v1/routes?${qs({ fromLat: from.lat, fromLon: from.lon, toLat: to.lat, toLon: to.lon })}`),
+  /** `heading` (degrees, 0 = north) is the way the vehicle faces, so the route starts in that direction. */
+  route: (from: GeoPoint, to: GeoPoint, heading?: number | null) =>
+    http<RoadRoute>(`/api/v1/routes?${qs({ fromLat: from.lat, fromLon: from.lon, toLat: to.lat, toLon: to.lon,
+      heading: heading == null ? undefined : Math.round(((heading % 360) + 360) % 360) })}`),
   searchPlaces: (q: string, near?: GeoPoint | null, limit = 6, session?: string) =>
     http<Place[]>(`/api/v1/places?${qs({ q, lat: near?.lat, lon: near?.lon, limit, session })}`),
   nearbyPlaces: (p: GeoPoint, limit = 12) =>

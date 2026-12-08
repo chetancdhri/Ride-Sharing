@@ -12,7 +12,8 @@ import { useSession } from '../shared/auth';
 import { logOut } from '../shared/api';
 import { AccountPanel, LegalLinks, TermsCheck } from '../shared/privacy';
 import { useOtpLogin } from '../shared/login';
-import { MovingMarker, RouteLine, currentPosition, useRoute } from '../shared/route';
+import { Connector, MovingMarker, RouteLine, currentPosition, useRoute } from '../shared/route';
+import { FollowFrame, VehicleMarker } from '../shared/nav';
 import { NumberPlate, VEHICLES, VehicleArt, vehicle } from '../shared/vehicles';
 import { Icon, Logo, type IconName } from '../shared/Icon';
 import { TripStatusPill } from '../shared/ui';
@@ -30,6 +31,9 @@ export default function RiderApp() {
   };
   return me ? <Booking me={me} onSignOut={() => void logOut()} /> : <SignIn />;
 }
+
+/** How often the rider's map asks where the driver is. */
+const DRIVER_POLL_MS = 1500;
 
 function SignIn() {
   const [name, setName] = useState('');
@@ -196,7 +200,7 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
   }, 1000, [tripId]);
   // The partner is looked up by ride: riders never see a partner's id (it contains their mobile number).
   const { data: driver } = usePoll(() => (trip?.driverId ? api.driverForTrip(trip.id).catch(() => null) : Promise.resolve(null)),
-    1500, [trip?.id, trip?.driverId]);
+    DRIVER_POLL_MS, [trip?.id, trip?.driverId]);
   const { data: history } = usePoll(() => api.trips({ riderId, limit: 6 }), 5000, [riderId, trip?.status]);
 
   // A tap or a dragged pin keeps the exact point and gets the address there.
@@ -393,13 +397,17 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
             )}
             {driverLeg && <RouteLine points={leg.ahead} estimated={leg.route?.source !== 'road'}
                                      color={trip.status === 'IN_PROGRESS' ? '#1a56db' : '#16a34a'} />}
+            {driverLeg && <Connector points={leg.tail} />}
+            {/* Keep the car and where it's heading framed as it approaches (north up). */}
+            {driverLeg && <FollowFrame points={[leg.progress?.snapped ?? [driverPos.lat, driverPos.lon], [legTarget!.lat, legTarget!.lon]]} />}
             {shownPickup && <Pin point={shownPickup} kind="pickup" draggable={!tripId} onMove={(p) => void onMap(p, 'pickup')} />}
             {shownDrop && <Pin point={shownDrop} kind="drop" draggable={!tripId} onMove={(p) => void onMap(p, 'drop')} />}
             {active && trip.status !== 'REQUESTED' && driver && driverPos && (
-              <MovingMarker key={driver.driverId} position={[driverPos.lat, driverPos.lon]} duration={1400} zIndexOffset={1000}
-                            icon={driverIcon(driver.vehicleType, '#0f172a', true)}>
+              <VehicleMarker key={driver.driverId} variant="vehicle" type={driver.vehicleType} color="#0f172a"
+                             position={leg.progress?.snapped ?? [driverPos.lat, driverPos.lon]}
+                             heading={leg.progress?.roadBearing} path={leg.route?.points} duration={DRIVER_POLL_MS + 150}>
                 <Tooltip>{driver.name ?? driver.driverId} · {driver.vehicleNumber}</Tooltip>
-              </MovingMarker>
+              </VehicleMarker>
             )}
           </MapBase>
         </div>

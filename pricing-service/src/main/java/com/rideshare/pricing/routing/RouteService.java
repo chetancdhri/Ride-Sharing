@@ -47,16 +47,26 @@ public class RouteService {
     }
 
     public Route route(double fromLat, double fromLon, double toLat, double toLon) {
+        return route(fromLat, fromLon, toLat, toLon, null);
+    }
+
+    /**
+     * @param heading direction the vehicle is moving (degrees from north) or null: a moving driver's route then
+     *                starts the way they face. Cached per 30-degree sector.
+     */
+    public Route route(double fromLat, double fromLon, double toLat, double toLon, Integer heading) {
         GeoUtils.validate(fromLat, fromLon);
         GeoUtils.validate(toLat, toLon);
-        String key = String.format(Locale.ROOT, "route:%.4f,%.4f:%.4f,%.4f", fromLat, fromLon, toLat, toLon);
+        if (heading != null && (heading < 0 || heading > 360)) throw new IllegalArgumentException("heading must be 0 to 360 degrees");
+        String key = String.format(Locale.ROOT, "route:%.4f,%.4f:%.4f,%.4f", fromLat, fromLon, toLat, toLon)
+                + (heading == null ? "" : ":h" + (Math.floorMod(heading, 360) / 30));
         Route cached = readCache(key);
         if (cached != null) {
             return cached;
         }
         if (google != null && google.enabled()) {
             try {
-                Route road = google.route(fromLat, fromLon, toLat, toLon);
+                Route road = google.route(fromLat, fromLon, toLat, toLon, heading);
                 writeCache(key, road, googleProps.routeCacheTtl());
                 return road;
             } catch (RuntimeException e) {
@@ -64,7 +74,7 @@ public class RouteService {
             }
         }
         try {
-            Route road = osrm.route(fromLat, fromLon, toLat, toLon);
+            Route road = osrm.route(fromLat, fromLon, toLat, toLon, heading);
             writeCache(key, road, props.cacheTtl());
             return road;
         } catch (RuntimeException e) {
@@ -87,7 +97,7 @@ public class RouteService {
                 return null;
             }
             CachedRoute c = JSON.readValue(json, CachedRoute.class);
-            return new Route(c.distanceKm(), c.durationMinutes(), c.points(), "road");
+            return new Route(c.distanceKm(), c.durationMinutes(), c.points(), "road", c.steps());
         } catch (Exception e) {
             return null; // a cache problem must never break routing
         }
@@ -96,13 +106,14 @@ public class RouteService {
     private void writeCache(String key, Route route, java.time.Duration ttl) {
         try {
             redis.opsForValue().set(key, JSON.writeValueAsString(
-                    new CachedRoute(route.distanceKm(), route.durationMinutes(), route.points())), ttl);
+                    new CachedRoute(route.distanceKm(), route.durationMinutes(), route.points(), route.steps())), ttl);
         } catch (Exception e) {
             log.debug("Could not cache route: {}", e.toString());
         }
     }
 
-    record CachedRoute(double distanceKm, int durationMinutes, List<double[]> points) {
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
+    record CachedRoute(double distanceKm, int durationMinutes, List<double[]> points, List<Route.Step> steps) {
     }
 
 }

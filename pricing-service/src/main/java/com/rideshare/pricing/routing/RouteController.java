@@ -17,8 +17,10 @@ public class RouteController {
     }
 
     @GetMapping
+    /** heading (optional): the vehicle's direction of travel in degrees, so the route starts the way it faces. */
     public Route route(@RequestParam double fromLat, @RequestParam double fromLon,
-                       @RequestParam double toLat, @RequestParam double toLon) {
-        return routes.route(fromLat, fromLon, toLat, toLon);
+                       @RequestParam double toLat, @RequestParam double toLon,
+                       @RequestParam(required = false) Integer heading) {
+        return routes.route(fromLat, fromLon, toLat, toLon, heading);
     }
 }
