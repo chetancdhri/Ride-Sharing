@@ -34,6 +34,9 @@ export default defineConfig({
     proxy: {
       '/api/v1/auth': svc(8080),
       '/api/v1/trips': svc(8080),
+      '/api/v1/me': svc(8080),
+      '/api/v1/legal': svc(8080),
+      '/api/v1/admin': svc(8080),
       '/api/v1/drivers': svc(8081),
       '/api/v1/pricing': svc(8082),
       '/api/v1/routes': svc(8082),

@@ -127,13 +127,43 @@ export const auth = {
   /** Texts a 6-digit login code (in dev mode, with no SMS gateway, the code comes back in the reply). */
   sendCode: (phone: string, role: 'RIDER' | 'DRIVER') =>
     http<CodeSent>('/api/v1/auth/otp', { method: 'POST', body: JSON.stringify({ phone, role }) }),
-  verify: (phone: string, role: 'RIDER' | 'DRIVER', otp: string, name?: string) =>
-    http<Issued>('/api/v1/auth/verify', { method: 'POST', body: JSON.stringify({ phone, role, otp, name }) }),
+  /** acceptTerms: the person ticked the Terms of Service and Privacy Policy box (the server requires it). */
+  verify: (phone: string, role: 'RIDER' | 'DRIVER', otp: string, name: string | undefined, acceptTerms: boolean) =>
+    http<Issued>('/api/v1/auth/verify', { method: 'POST', body: JSON.stringify({ phone, role, otp, name, acceptTerms }) }),
   admin: (password: string) =>
     http<Issued>('/api/v1/auth/admin', { method: 'POST', body: JSON.stringify({ password }) }),
 };
 
+/** Signs this login out on the server too (the token stops working everywhere), then in this browser. */
+export async function logOut() {
+  try {
+    if (getSession()) await http<void>('/api/v1/auth/logout', { method: 'POST' });
+  } catch {
+    // already expired or offline: forgetting it locally is what matters
+  } finally {
+    signOut();
+  }
+}
+
+export interface Legal {
+  operator: string; address: string | null; supportEmail: string | null; grievanceName: string | null;
+  grievanceEmail: string | null; grievancePhone: string | null; jurisdiction: string | null;
+  retentionDays: number; policyVersion: string;
+}
+
+export interface AuditEntry { at: string; actor: string; action: string; target: string | null; detail: string | null; ip: string | null }
+
 export const api = {
+  legal: () => http<Legal>('/api/v1/legal'),
+  /** Everything Safar holds about the signed-in person (JSON). */
+  myData: () => http<Record<string, unknown>>('/api/v1/me/data'),
+  /** Deletes the signed-in person's account; their logins stop working. */
+  deleteAccount: () => http<void>('/api/v1/me', { method: 'DELETE' }),
+  /** Partners: removes the partner profile (vehicle, position, rating) first. */
+  deletePartnerProfile: (id: string) => http<void>(`/api/v1/drivers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  /** Admin: sign-ins, support actions and account deletions, newest first. */
+  audit: (limit = 300) => http<AuditEntry[]>(`/api/v1/admin/audit?${qs({ limit })}`),
+
   quote: (type: VehicleType, p: GeoPoint, d: GeoPoint) =>
     http<Quote>(`/api/v1/pricing/quote?${qs({
       pickupLat: p.lat, pickupLon: p.lon, dropoffLat: d.lat, dropoffLon: d.lon, vehicleType: type,
@@ -172,7 +202,10 @@ export const api = {
     http<Trip>(`/api/v1/trips/${id}/start`, { method: 'POST', body: JSON.stringify({ otp }) }),
 
   drivers: () => http<DriverView[]>('/api/v1/drivers'),
+  /** A partner's own profile (and operations'). */
   driver: (id: string) => http<DriverView>(`/api/v1/drivers/${encodeURIComponent(id)}`),
+  /** The partner of the rider's trip: name, vehicle, rating, and the position while the ride is on. */
+  driverForTrip: (tripId: string) => http<DriverView>(`/api/v1/drivers/for-trip/${encodeURIComponent(tripId)}`),
   nearby: (p: GeoPoint, radiusKm: number, type: VehicleType, limit = 30) =>
     http<NearbyDriver[]>(`/api/v1/drivers/nearby?${qs({ lat: p.lat, lon: p.lon, radiusKm, vehicleType: type, limit })}`),
   ping: (id: string, p: GeoPoint, type: VehicleType, profile: { rating?: number; name?: string; vehicleNumber?: string } = {}) =>

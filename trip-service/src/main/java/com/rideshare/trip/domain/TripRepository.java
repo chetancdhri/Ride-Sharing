@@ -21,4 +21,13 @@ public interface TripRepository {
     List<Trip> search(String riderId, String driverId, Boolean active, int limit);
 
     void delete(String id);
+
+    /** Forget the per-person indexes of an account that was deleted (its trips were re-labelled first). */
+    default void dropIndexes(String personId) {
+    }
+
+    /** Index housekeeping for trips past the retention period; returns how many ids were dropped. */
+    default int pruneExpired(java.time.Instant now) {
+        return 0;
+    }
 }

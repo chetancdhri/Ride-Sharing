@@ -1,7 +1,11 @@
 package com.rideshare.common.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.security.oauth2.core.OAuth2TokenValidator;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -47,12 +51,33 @@ public class PlatformSecurity {
     }
 
     @Bean
-    public JwtDecoder jwtDecoder(JwtProperties props) {
+    public Pseudonyms pseudonyms(JwtProperties props) {
+        return new Pseudonyms(props);
+    }
+
+    @Bean
+    public TokenRevocation tokenRevocation(ObjectProvider<StringRedisTemplate> redis, JwtProperties props) {
+        StringRedisTemplate r = redis.getIfAvailable();
+        return r == null ? null : new TokenRevocation(r, props, Clock.systemUTC());
+    }
+
+    @Bean
+    public AuditLog auditLog(ObjectProvider<StringRedisTemplate> redis) {
+        StringRedisTemplate r = redis.getIfAvailable();
+        return r == null ? null : new AuditLog(r, Clock.systemUTC());
+    }
+
+    @Bean
+    public JwtDecoder jwtDecoder(JwtProperties props, ObjectProvider<TokenRevocation> revocation) {
         NimbusJwtDecoder decoder = NimbusJwtDecoder
                 .withSecretKey(new SecretKeySpec(props.key(), "HmacSHA256"))
                 .macAlgorithm(MacAlgorithm.HS256)
                 .build();
-        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(JwtValidators.createDefaultWithIssuer(props.issuer())));
+        List<OAuth2TokenValidator<Jwt>> validators = new java.util.ArrayList<>();
+        validators.add(JwtValidators.createDefaultWithIssuer(props.issuer()));
+        TokenRevocation r = revocation.getIfAvailable();
+        if (r != null) validators.add(r.validator()); // signed-out tokens and deleted accounts
+        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(validators));
         return decoder;
     }
 

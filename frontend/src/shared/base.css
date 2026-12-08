@@ -207,3 +207,22 @@ a { color: var(--brand); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
 }
+
+/* Consent, legal links and the privacy panel (shared by the traveller and partner apps) */
+.terms-check { display: flex; gap: 10px; align-items: flex-start; font-size: 12.5px; line-height: 1.5; color: var(--muted); cursor: pointer; }
+.terms-check input { margin-top: 3px; width: 16px; height: 16px; flex: none; accent-color: var(--brand); }
+.terms-check a { color: var(--brand); font-weight: 600; }
+.legal-links { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; }
+.legal-links a { color: var(--muted); text-decoration: none; }
+.legal-links a:hover { color: var(--brand); text-decoration: underline; }
+.modal-backdrop { position: fixed; inset: 0; z-index: 3000; background: rgba(15, 23, 42, .45); display: grid; place-items: center; padding: 16px; }
+.modal { background: var(--surface); border-radius: 14px; box-shadow: 0 24px 60px rgba(15, 23, 42, .25); width: min(480px, 100%); max-height: calc(100vh - 32px); overflow: auto; }
+.modal-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px 10px 20px; border-bottom: 1px solid var(--line); }
+.modal-head h2 { margin: 0; font-size: 16px; display: flex; gap: 8px; align-items: center; }
+.privacy-panel section { padding: 14px 20px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.privacy-panel section:last-child { border-bottom: 0; }
+.privacy-panel h3 { margin: 0; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.privacy-panel p { margin: 0; }
+.privacy-panel > .error { padding: 0 20px; }
+.privacy-confirm { width: 100%; display: flex; flex-direction: column; gap: 10px; }
+.privacy-actions { display: flex; gap: 8px; justify-content: flex-end; }

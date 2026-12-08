@@ -24,9 +24,38 @@ import java.util.NoSuchElementException;
 public class TripController {
 
     private final TripService tripService;
+    private final com.rideshare.common.security.Pseudonyms pseudonyms;
+    private final org.springframework.beans.factory.ObjectProvider<com.rideshare.common.security.AuditLog> audit;
 
-    public TripController(TripService tripService) {
+    public TripController(TripService tripService, com.rideshare.common.security.Pseudonyms pseudonyms,
+                          org.springframework.beans.factory.ObjectProvider<com.rideshare.common.security.AuditLog> audit) {
         this.tripService = tripService;
+        this.pseudonyms = pseudonyms;
+        this.audit = audit;
+    }
+
+    /**
+     * What the caller may see of a trip. Ids contain mobile numbers, so each side sees the other by pseudonym:
+     * the rider sees their partner as p-..., the partner sees their rider as p-.... Only the rider sees the ride
+     * PIN. Operations and the simulator see real ids (no PIN).
+     */
+    private Trip view(Trip t, Caller c) {
+        if (c.isRider(t.riderId())) {
+            return t.withIds(r -> r, pseudonyms::of);
+        }
+        if (c.isAdmin() || c.has(Roles.SIMULATOR)) {
+            return t.forDriver();
+        }
+        return t.forDriver().withIds(pseudonyms::of, d -> c.mayActAsDriver(d) ? d : pseudonyms.of(d));
+    }
+
+    private java.util.List<Trip> views(java.util.List<Trip> trips, Caller c) {
+        return trips.stream().map(t -> view(t, c)).toList();
+    }
+
+    private void audit(Caller c, String action, String tripId) {
+        var a = audit.getIfAvailable();
+        if (a != null && c.isAdmin()) a.record(c.subject(), action, tripId, null);
     }
 
     /**
@@ -66,7 +95,7 @@ public class TripController {
         }
         Trip trip = tripService.request(riderId, body.vehicleType(), body.pickup(), body.dropoff(),
                 body.paymentMethod());
-        return ResponseEntity.accepted().location(URI.create("/api/v1/trips/" + trip.id())).body(trip);
+        return ResponseEntity.accepted().location(URI.create("/api/v1/trips/" + trip.id())).body(view(trip, c));
     }
 
     @GetMapping
@@ -78,13 +107,12 @@ public class TripController {
         Caller c = Caller.current();
         if (offeredTo != null) {
             c.requireDriver(offeredTo);
-            return tripService.offersFor(offeredTo).stream().map(Trip::forDriver).toList();
+            return views(tripService.offersFor(offeredTo), c);
         }
         if (riderId != null) {
             // Travellers see their own rides, with the OTP of the active one.
             c.require(c.isRider(riderId) || c.isAdmin());
-            var trips = tripService.search(riderId, driverId, active, limit);
-            return c.isRider(riderId) ? trips : trips.stream().map(Trip::forDriver).toList();
+            return views(tripService.search(riderId, driverId, active, limit), c);
         }
         if (driverId != null) {
             c.requireDriver(driverId);
@@ -93,7 +121,7 @@ public class TripController {
             c.require(c.isAdmin() || c.has(Roles.SIMULATOR));
         }
         // Never hand drivers or ops the OTP the driver is supposed to ask the rider for.
-        return tripService.search(null, driverId, active, limit).stream().map(Trip::forDriver).toList();
+        return views(tripService.search(null, driverId, active, limit), c);
     }
 
     @GetMapping("/{id}")
@@ -101,7 +129,7 @@ public class TripController {
         Trip trip = tripService.get(id);
         Caller c = Caller.current();
         if (c.isRider(trip.riderId())) {
-            return trip;
+            return view(trip, c);
         }
         // Demo: the simulator plays the rider reading out the OTP to its own simulated driver.
         if (c.has(Roles.SIMULATOR) && trip.driverId() != null && trip.driverId().startsWith("sim-")) {
@@ -109,19 +137,23 @@ public class TripController {
         }
         boolean offeredToCaller = trip.offer() != null && c.mayActAsDriver(trip.offer().driverId());
         c.require(c.isAdmin() || c.mayActAsDriver(trip.driverId()) || offeredToCaller);
-        return trip.forDriver();
+        return view(trip, c);
     }
 
     @PostMapping("/{id}/start")
     public Trip start(@PathVariable String id, @RequestBody(required = false) StartRequest body) {
-        Caller.current().requireDriver(tripService.get(id).driverId());
-        return tripService.start(id, body == null ? null : body.otp()).forDriver();
+        Caller c = Caller.current();
+        c.requireDriver(tripService.get(id).driverId());
+        return view(tripService.start(id, body == null ? null : body.otp()), c);
     }
 
     @PostMapping("/{id}/complete")
     public Trip complete(@PathVariable String id) {
-        Caller.current().requireDriver(tripService.get(id).driverId());
-        return tripService.complete(id).forDriver();
+        Caller c = Caller.current();
+        c.requireDriver(tripService.get(id).driverId());
+        Trip done = tripService.complete(id);
+        audit(c, "ride.complete", id);
+        return view(done, c);
     }
 
     @PostMapping("/{id}/cancel")
@@ -129,25 +161,27 @@ public class TripController {
         Caller c = Caller.current();
         if (body != null && body.driverId() != null) {
             c.requireDriver(body.driverId());
-            return tripService.cancelByDriver(id, body.driverId()).forDriver();
+            return view(tripService.cancelByDriver(id, body.driverId()), c);
         }
         boolean rider = c.isRider(tripService.get(id).riderId());
         c.require(rider || c.isAdmin());
-        return rider ? tripService.cancel(id)
-                : tripService.cancel(id, com.rideshare.trip.domain.CancelReason.SUPPORT_CANCELLED).forDriver();
+        if (rider) return view(tripService.cancel(id), c);
+        Trip cancelled = tripService.cancel(id, com.rideshare.trip.domain.CancelReason.SUPPORT_CANCELLED);
+        audit(c, "ride.support-cancel", id);
+        return view(cancelled, c);
     }
 
     /** The driver the trip is offered to takes it. 409 if the offer expired or went to someone else. */
     @PostMapping("/{id}/accept")
     public Trip accept(@PathVariable String id, @RequestBody(required = false) DriverRequest body) {
         String driverId = driverOf(body);
-        return tripService.accept(id, driverId).forDriver();
+        return view(tripService.accept(id, driverId), Caller.current());
     }
 
     @PostMapping("/{id}/decline")
     public Trip decline(@PathVariable String id, @RequestBody(required = false) DriverRequest body) {
         String driverId = driverOf(body);
-        return tripService.decline(id, driverId).forDriver();
+        return view(tripService.decline(id, driverId), Caller.current());
     }
 
     private static String driverOf(DriverRequest body) {
@@ -164,8 +198,9 @@ public class TripController {
 
     @PostMapping("/{id}/rating")
     public Trip rate(@PathVariable String id, @Valid @RequestBody RatingRequest body) {
-        Caller.current().require(Caller.current().isRider(tripService.get(id).riderId()));
-        return tripService.rate(id, body.stars());
+        Caller c = Caller.current();
+        c.require(c.isRider(tripService.get(id).riderId()));
+        return view(tripService.rate(id, body.stars()), c);
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

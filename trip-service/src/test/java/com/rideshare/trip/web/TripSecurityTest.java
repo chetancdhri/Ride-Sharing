@@ -99,6 +99,22 @@ class TripSecurityTest {
     }
 
     @Test
+    void eachSideSeesTheOtherByPseudonymNotMobileNumber() throws Exception {
+        mvc.perform(get("/api/v1/trips/t1").header("Authorization", bearer("rider-9876543210", "RIDER")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.riderId").value("rider-9876543210"))
+                .andExpect(jsonPath("$.driverId").value(org.hamcrest.Matchers.startsWith("p-")));
+        mvc.perform(get("/api/v1/trips/t1").header("Authorization", bearer("partner-9123456789", "DRIVER")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.driverId").value("partner-9123456789"))
+                .andExpect(jsonPath("$.riderId").value(org.hamcrest.Matchers.startsWith("p-")));
+        // Operations see the real ids.
+        mvc.perform(get("/api/v1/trips/t1").header("Authorization", bearer("admin", "ADMIN")))
+                .andExpect(jsonPath("$.riderId").value("rider-9876543210"))
+                .andExpect(jsonPath("$.otp").doesNotExist());
+    }
+
+    @Test
     void driversActOnlyForThemselves() throws Exception {
         mvc.perform(post("/api/v1/trips/t1/accept").header("Authorization", bearer("partner-9000000001", "DRIVER"))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"driverId\":\"partner-9123456789\"}"))

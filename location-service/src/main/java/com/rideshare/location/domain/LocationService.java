@@ -66,9 +66,24 @@ public class LocationService {
                                        String name, String vehicleNumber) {
         GeoUtils.validate(lat, lon);
         requireIndexedType(type);
+        if (repository.recentlyDeleted(driverId)) throw new DeletedException();
         DriverStatus status = repository.updateLocation(driverId, type, lat, lon, rating, name, vehicleNumber);
         publishLocation(driverId, type, status, lat, lon);
         return status;
+    }
+
+    /** A partner tried to delete their account during a ride. */
+    public static class OnRideException extends RuntimeException {
+        public OnRideException() {
+            super("Finish your current ride before deleting your account");
+        }
+    }
+
+    /** A ping from an app still open after its account was deleted (it would bring the profile back). */
+    public static class DeletedException extends RuntimeException {
+        public DeletedException() {
+            super("This partner account was deleted.");
+        }
     }
 
     /** Thrown when a suspended partner tries to go on duty. */
@@ -114,6 +129,7 @@ public class LocationService {
     public DriverGeoRepository.TransitionResult assignTrip(String driverId, String tripId) {
         var result = repository.assignTrip(driverId, tripId);
         if (result == DriverGeoRepository.TransitionResult.APPLIED) {
+            repository.rememberTripDriver(tripId, driverId);
             repository.snapshot(driverId).ifPresent(d ->
                     publishLocation(driverId, d.vehicleType(), DriverStatus.BUSY, d.latitude(), d.longitude()));
         }
@@ -135,6 +151,24 @@ public class LocationService {
 
     public java.util.Optional<Double> addRating(String driverId, String tripId, int stars) {
         return repository.addRating(driverId, tripId, stars);
+    }
+
+    /** The partner of a trip, as its rider may see them: live position only while that trip is in progress. */
+    public java.util.Optional<DriverView> forTrip(String tripId) {
+        return repository.driverForTrip(tripId).flatMap(this::find).map(d -> tripId.equals(d.currentTrip()) ? d
+                : new DriverView(d.driverId(), d.vehicleType(), d.status(), 0, 0, d.rating(), null, null, d.stale(),
+                d.name(), d.vehicleNumber()));
+    }
+
+    /** The partner deleted their account: their profile, position and indexes go (a suspension stays on record). */
+    public void deleteAccount(String driverId) {
+        if (repository.currentStatus(driverId).orElse(null) == DriverStatus.BUSY) {
+            throw new OnRideException();
+        }
+        repository.setStatus(driverId, DriverStatus.OFFLINE).ifPresent(d ->
+                publishLocation(driverId, d.vehicleType(), DriverStatus.OFFLINE, d.latitude(), d.longitude()));
+        repository.remove(driverId);
+        repository.markDeleted(driverId);
     }
 
     public java.util.Optional<DriverView> find(String driverId) {

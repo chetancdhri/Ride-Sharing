@@ -93,6 +93,14 @@ Every API needs a login token, and each person can only see and change what is t
   can only send their own location, see rides offered or assigned to them (never the OTP), and accept, start or
   end only those; ride lists of everyone, `/api/v1/drivers`, peak-pricing zones and `/actuator/*` (except health)
   are for Admin. No token gives **401**, someone else's ride **403**.
+- **Privacy:** ids hold mobile numbers, so whenever one person would see another's id (rider and partner in a ride,
+  cars on the map, data downloads) it is replaced by a keyed pseudonym (`p-…`). Riders follow their partner through
+  `GET /api/v1/drivers/for-trip/{tripId}`, with the position only during the ride. Sign-up stores consent to the
+  Terms and Privacy Policy (`/legal/`); `GET /api/v1/me/data` downloads your data, `DELETE /api/v1/me` deletes the account
+  (rides anonymised, every login revoked). Rides expire after `TRIP_RETENTION_DAYS` (90).
+- **Sign-out and revocation:** `POST /api/v1/auth/logout` revokes the token on every service (Redis deny list checked
+  by each service's JWT validator); deleting an account revokes all of that person's tokens.
+- **Audit log** of admin sign-ins, support actions and account deletions (`GET /api/v1/admin/audit`, Admin, Audit log).
 
 ## Web portals (`frontend/`)
 
@@ -100,9 +108,9 @@ Three separate apps built from one Vite multi-page project, sharing only the API
 
 | Portal | URL | What it does |
 |---|---|---|
-| **Safar, traveller app** | `/` | "Where to?" **search any address, landmark, station or area in India** (suggestions as you type, nearest first), tap the map, or drag a pin to the exact spot; every pin gets its real address. **Saved places**: save a pickup or drop as *Home* or *Work*, and recent destinations appear as one-tap chips. Every ride option (Bike, Auto, Mini, Prime Sedan) with its ₹ fare, how many minutes away the nearest driver is, and a *Peak* tag; **Fare details** breaks the fare into ride fare and peak pricing. Pay by UPI or Cash. Once assigned it shows the **OTP**, the driver's name, rating and **number plate**, and the vehicle moving along the road towards you. **Share ride** sends the driver, vehicle and route through the phone's share sheet (or copies them), and **Emergency 112** calls the emergency number. Cancelling asks for confirmation. At the end it shows what to pay, asks for a **1–5 star rating**, and offers a **receipt** to print or save as PDF (also for any past ride in *Recent rides*). Sign-in with name and +91 mobile number; ride history follows the number. |
-| **Safar Partner, driver app** | `/driver/` | Two-step sign-up: verify the +91 mobile number, then vehicle type and registration (e.g. `KA 05 AB 4321`). **On duty / Off duty** switch in the top bar. **GPS on** uses the phone's live location (sent every 15 m moved or 4 s); with GPS off, tap the map to move, or press *Navigate (demo drive)* and the vehicle drives itself along the road route. The blue line is the road route to the pickup, then to the drop, and **Navigate in Google Maps** opens turn-by-turn directions. A **ride request** vibrates the phone, plays a tone and shows fare, payment, distance to pickup and a 20-second countdown: *Accept* or *Decline*. *Reached pickup* → enter the rider's **OTP** → *Start ride* → *Reached drop* → *End ride* → **"Collect cash ₹123"** or **"Paid via UPI"**. If the rider never turns up, *Rider didn't come* cancels the ride and frees the driver. The **Earnings** tab shows today, 7 days or 30 days: total, cash collected versus UPI, a 7-day chart and every completed ride. |
-| **Safar Admin** | `/admin/` | Sidebar with four pages. **Overview**: partners online per vehicle type, rides in progress, completed rides and gross fares in ₹, peak pricing, a **Needs attention** list (services down, open breakers, rides stuck for over 10 minutes, travellers waiting), a live **map of India** per vehicle type with a **peak-pricing heatmap**, pricing zones and a 7-day chart of rides and fares. **Rides**: search by place, partner or ride id, filter by status and vehicle, **export CSV**, and open a ride to see its details, **cancel** it (recorded as cancelled by Safar support) or end a stuck ride. **Partners**: every registered partner with mobile number, vehicle, rating, rides, earnings and last seen; **suspend** a partner (taken off duty and kept out of matching) and reinstate them. **Services**: health of all 4 services and live **circuit-breaker** state. |
+| **Safar, traveller app** | `/` | "Where to?" **search any address, landmark, station or area in India** (suggestions as you type, nearest first), tap the map, or drag a pin to the exact spot; every pin gets its real address. **Saved places**: save a pickup or drop as *Home* or *Work*, and recent destinations appear as one-tap chips. Every ride option (Bike, Auto, Mini, Prime Sedan) with its ₹ fare, how many minutes away the nearest driver is, and a *Peak* tag; **Fare details** breaks the fare into ride fare and peak pricing. Pay by UPI or Cash. Once assigned it shows the **OTP**, the driver's name, rating and **number plate**, and the vehicle moving along the road towards you. **Share ride** sends the driver, vehicle and route through the phone's share sheet (or copies them), and **Emergency 112** calls the emergency number. Cancelling asks for confirmation. At the end it shows what to pay, asks for a **1–5 star rating**, and offers a **receipt** to print or save as PDF (also for any past ride in *Recent rides*). Sign-in with name and +91 mobile number, agreeing to the Terms and Privacy Policy; ride history follows the number. **Privacy** (top bar): download your data or delete your account. |
+| **Safar Partner, driver app** | `/driver/` | Two-step sign-up: verify the +91 mobile number, then vehicle type and registration (e.g. `KA 05 AB 4321`). **On duty / Off duty** switch in the top bar. **GPS on** uses the phone's live location (sent every 15 m moved or 4 s); with GPS off, tap the map to move, or press *Navigate (demo drive)* and the vehicle drives itself along the road route. The blue line is the road route to the pickup, then to the drop, and **Navigate in Google Maps** opens turn-by-turn directions. A **ride request** vibrates the phone, plays a tone and shows fare, payment, distance to pickup and a 20-second countdown: *Accept* or *Decline*. *Reached pickup* → enter the rider's **OTP** → *Start ride* → *Reached drop* → *End ride* → **"Collect cash ₹123"** or **"Paid via UPI"**. If the rider never turns up, *Rider didn't come* cancels the ride and frees the driver. The **Earnings** tab shows today, 7 days or 30 days: total, cash collected versus UPI, a 7-day chart and every completed ride. **Privacy** (top bar): download your data or delete your partner account. |
+| **Safar Admin** | `/admin/` | Sidebar with five pages. **Overview**: partners online per vehicle type, rides in progress, completed rides and gross fares in ₹, peak pricing, a **Needs attention** list (services down, open breakers, rides stuck for over 10 minutes, travellers waiting), a live **map of India** per vehicle type with a **peak-pricing heatmap**, pricing zones and a 7-day chart of rides and fares. **Rides**: search by place, partner or ride id, filter by status and vehicle, **export CSV**, and open a ride to see its details, **cancel** it (recorded as cancelled by Safar support) or end a stuck ride. **Partners**: every registered partner with mobile number, vehicle, rating, rides, earnings and last seen; **suspend** a partner (taken off duty and kept out of matching) and reinstate them. **Services**: health of all 4 services and live **circuit-breaker** state. **Audit log**: admin sign-ins (and failed attempts), support actions and account deletions, searchable. |
 
 **Registered partners only.** The location service accepts locations only from registered partners (ids
 `partner-<mobile>`, created by signing up in the partner app with a login code), and lists and matches only them.
@@ -320,14 +328,21 @@ Every call except login needs `Authorization: Bearer <token>`.
 ```bash
 # Login (trip-service)
 POST :8080/api/v1/auth/otp     {"phone":"9845012345","role":"RIDER"}     # or "DRIVER"; demo mode returns devOtp
-POST :8080/api/v1/auth/verify  {"phone":"9845012345","role":"RIDER","otp":"123456","name":"Priya"}  # -> {token,...}
+POST :8080/api/v1/auth/verify  {"phone":"9845012345","role":"RIDER","otp":"123456","name":"Priya","acceptTerms":true}  # -> {token,...}
 POST :8080/api/v1/auth/admin   {"password":"..."}
+POST :8080/api/v1/auth/logout                       # revokes this token everywhere
+GET  :8080/api/v1/legal                             # operator and grievance contact (public)
+GET  :8080/api/v1/me/data                           # traveller/partner: download my data (JSON)
+DELETE :8080/api/v1/me                              # delete my account (partners first DELETE :8081/api/v1/drivers/{id})
+GET  :8080/api/v1/admin/audit?limit=200             # admin: audit log
 
 # Partner (driver) app
 PUT  :8081/api/v1/drivers/{id}/location   {"latitude":12.976,"longitude":77.607,"vehicleType":"AUTO","rating":4.8,
                                            "name":"Ramesh Kumar","vehicleNumber":"KA 01 AB 1234"}
 PUT  :8081/api/v1/drivers/{id}/status     {"status":"OFFLINE"}
-GET  :8081/api/v1/drivers                 GET :8081/api/v1/drivers/{id}
+GET  :8081/api/v1/drivers                 GET :8081/api/v1/drivers/{id}   # admin / the partner themself
+GET  :8081/api/v1/drivers/for-trip/{tripId}   # rider: their partner (pseudonym; position only during the ride)
+DELETE :8081/api/v1/drivers/{id}          # partner deletes their profile (409 during a ride)
 PUT|DELETE :8081/api/v1/drivers/{id}/suspension   # admin: suspend / reinstate a partner
 GET  :8081/api/v1/drivers/suspended       # admin: suspended partner ids
 GET  :8081/api/v1/drivers/nearby?lat=..&lon=..&radiusKm=3&vehicleType=AUTO
@@ -368,10 +383,10 @@ GET  :8080/actuator/circuitbreakers     GET :8083/actuator/circuitbreakerevents
 
 Hosting it today is covered by [DEPLOY.md](DEPLOY.md): HTTPS, SMS login, persistence, backups, rate limits, health checks and CI.
 Beyond that, see [DEPLOY.md § Before you announce it](DEPLOY.md#7-before-you-announce-it) for launch items (online payments,
-partner document checks, legal pages), and for larger scale:
+partner document checks, legal review), and for larger scale:
 
 - **A relational store + transactional outbox** for trips (Postgres + Debezium) instead of Redis and the publish-after-save step.
-- Refresh tokens and token revocation, and
+- Refresh tokens, and
   asymmetric (RS256) token signing from a dedicated auth service so services hold only the public key.
 - **Batch matching** over many requests at once (Hungarian / min-cost flow) instead of one offer at a time.
 - **Push updates** (WebSocket/SSE) instead of the web app polling every 1–2 s.

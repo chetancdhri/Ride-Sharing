@@ -154,6 +154,15 @@ services:
       TWILIO_FROM: ${TWILIO_FROM:-}
       SMS_WEBHOOK_URL: ${SMS_WEBHOOK_URL:-}
       SMS_WEBHOOK_TOKEN: ${SMS_WEBHOOK_TOKEN:-}
+      # Legal pages and grievance contact (the service refuses to start in production without them)
+      LEGAL_OPERATOR: ${LEGAL_OPERATOR:-}
+      LEGAL_ADDRESS: ${LEGAL_ADDRESS:-}
+      SUPPORT_EMAIL: ${SUPPORT_EMAIL:-}
+      GRIEVANCE_OFFICER: ${GRIEVANCE_OFFICER:-}
+      GRIEVANCE_EMAIL: ${GRIEVANCE_EMAIL:-}
+      GRIEVANCE_PHONE: ${GRIEVANCE_PHONE:-}
+      LEGAL_JURISDICTION: ${LEGAL_JURISDICTION:-}
+      TRIP_RETENTION_DAYS: ${TRIP_RETENTION_DAYS:-90}
     healthcheck:
       <<: *health
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8080/actuator/health/liveness"]

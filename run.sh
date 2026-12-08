@@ -400,7 +400,7 @@ smoke_test() {
   out="$(curl -s -H 'Content-Type: application/json' -d "{\"phone\":\"$phone\",\"role\":\"RIDER\"}" http://127.0.0.1:8080/api/v1/auth/otp)"
   code="$(printf '%s' "$out" | json_field devOtp)"
   [ -n "$code" ] || die "Login code request failed: $out"
-  out="$(curl -s -H 'Content-Type: application/json' -d "{\"phone\":\"$phone\",\"role\":\"RIDER\",\"otp\":\"$code\",\"name\":\"Smoke Test\"}" http://127.0.0.1:8080/api/v1/auth/verify)"
+  out="$(curl -s -H 'Content-Type: application/json' -d "{\"phone\":\"$phone\",\"role\":\"RIDER\",\"otp\":\"$code\",\"name\":\"Smoke Test\",\"acceptTerms\":true}" http://127.0.0.1:8080/api/v1/auth/verify)"
   token="$(printf '%s' "$out" | json_field token)"
   [ -n "$token" ] || die "Login failed: $out"
   auth="Authorization: Bearer $token"

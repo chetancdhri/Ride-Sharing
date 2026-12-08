@@ -45,9 +45,10 @@ export function useOtpLogin(role: 'RIDER' | 'DRIVER') {
       setSent(await auth.sendCode(phone, role));
       setResendIn(30);
     }),
-    verify: (phone: string, code: string, name?: string) => run(async () => {
+    verify: (phone: string, code: string, name: string | undefined, acceptTerms: boolean) => run(async () => {
       if (!/^\d{6}$/.test(code)) throw new Error('Enter the 6-digit code.');
-      const issued = await auth.verify(phone, role, code, name);
+      if (!acceptTerms) throw new Error('Please accept the Terms of Service and Privacy Policy to continue.');
+      const issued = await auth.verify(phone, role, code, name, acceptTerms);
       saveSession({ ...issued, name, phone });
     }),
     changeNumber: () => { setSent(null); setError(undefined); },

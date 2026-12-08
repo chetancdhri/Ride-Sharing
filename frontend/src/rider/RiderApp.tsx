@@ -8,7 +8,9 @@ import { STATUS } from '../shared/colors';
 import { MAX_TRIP_KM, etaMinutes, fmtDate, fmtKm, fmtMoney, fmtTime, haversineKm, inIndia, placeName } from '../shared/geo';
 import { PlaceSearch, describe } from '../shared/places';
 import { useLocalStorage, usePoll } from '../shared/hooks';
-import { signOut, useSession } from '../shared/auth';
+import { useSession } from '../shared/auth';
+import { logOut } from '../shared/api';
+import { AccountPanel, LegalLinks, TermsCheck } from '../shared/privacy';
 import { useOtpLogin } from '../shared/login';
 import { MovingMarker, RouteLine, currentPosition, useRoute } from '../shared/route';
 import { NumberPlate, VEHICLES, VehicleArt, vehicle } from '../shared/vehicles';
@@ -26,19 +28,20 @@ export default function RiderApp() {
   const me: Traveller | null = session && {
     id: session.subject, name: session.name || 'Traveller', phone: session.phone ?? session.subject.replace(/^rider-/, ''),
   };
-  return me ? <Booking me={me} onSignOut={signOut} /> : <SignIn />;
+  return me ? <Booking me={me} onSignOut={() => void logOut()} /> : <SignIn />;
 }
 
 function SignIn() {
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [code, setCode] = useState('');
+  const [agreed, setAgreed] = useState(false);
   const login = useOtpLogin('RIDER');
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (name.trim().length < 2) return login.setError('Please enter your name.');
     if (!login.sent) void login.sendCode(phone);
-    else void login.verify(phone, code, name.trim());
+    else void login.verify(phone, code, name.trim(), agreed);
   };
   return (
     <div className="r-app">
@@ -74,8 +77,9 @@ function SignIn() {
               )}
             </>
           )}
+          {login.sent && <TermsCheck checked={agreed} onChange={setAgreed} />}
           {login.error && <p className="error"><Icon name="alert" size={16} />{login.error}</p>}
-          <button className="btn btn-primary btn-lg btn-block" disabled={login.busy}>
+          <button className="btn btn-primary btn-lg btn-block" disabled={login.busy || (!!login.sent && !agreed)}>
             {login.busy ? 'Please wait…' : login.sent ? 'Verify and sign in' : 'Send code'}
           </button>
           {login.sent ? (
@@ -87,6 +91,7 @@ function SignIn() {
               </button>
             </div>
           ) : <p className="hint">Your ride history is saved to this number.</p>}
+          <LegalLinks />
         </form>
         <aside className="r-pitch">
           <h2>Bike, auto and cab rides across India</h2>
@@ -122,6 +127,7 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
   const [error, setError] = useState<string>();
   const [locating, setLocating] = useState(false);
   const [saved, setSaved] = useLocalStorage<SavedPlaces>(`safar.saved.${me.id}`, () => ({}));
+  const [privacyOpen, setPrivacyOpen] = useState(false);
   const [fareOpen, setFareOpen] = useState(false);
 
   const useMyLocation = async () => {
@@ -188,7 +194,9 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
       throw e;
     }
   }, 1000, [tripId]);
-  const { data: driver } = usePoll(() => (trip?.driverId ? api.driver(trip.driverId) : Promise.resolve(null)), 1500, [trip?.driverId]);
+  // The partner is looked up by ride: riders never see a partner's id (it contains their mobile number).
+  const { data: driver } = usePoll(() => (trip?.driverId ? api.driverForTrip(trip.id).catch(() => null) : Promise.resolve(null)),
+    1500, [trip?.id, trip?.driverId]);
   const { data: history } = usePoll(() => api.trips({ riderId, limit: 6 }), 5000, [riderId, trip?.status]);
 
   // A tap or a dragged pin keeps the exact point and gets the address there.
@@ -221,7 +229,8 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
   const active = trip && !TERMINAL.includes(trip.status);
   const shownPickup = trip?.pickup ?? pickup;
   const shownDrop = trip ? trip.dropoff : drop;
-  const driverPos = driver ? { lat: driver.latitude, lon: driver.longitude } : null;
+  // The position is only shared while the ride is on (0,0 otherwise).
+  const driverPos = driver && (driver.latitude !== 0 || driver.longitude !== 0) ? { lat: driver.latitude, lon: driver.longitude } : null;
   const frameKey = useMemo(() => `${tripId}-${shownPickup?.lat},${shownPickup?.lon}-${shownDrop?.lat},${shownDrop?.lon}`,
     [tripId, shownPickup, shownDrop]);
   const selectedQuote = quotes[selected];
@@ -242,12 +251,22 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
         <div className="r-user">
           <span className="avatar">{me.name.slice(0, 1).toUpperCase()}</span>
           <span className="r-user-name">{me.name.split(' ')[0]}</span>
+          <button className="btn btn-ghost r-privacy" title="Your data and privacy" onClick={() => setPrivacyOpen(true)}>
+            <Icon name="shield" size={17} /><span>Privacy</span>
+          </button>
           <button className="btn btn-ghost r-signout" title="Sign out" onClick={() => { setTripId(null); onSignOut(); }}>
             <Icon name="logout" size={17} /><span>Sign out</span>
           </button>
         </div>
       </header>
 
+      {privacyOpen && (
+        <AccountPanel who="Traveller" onClose={() => setPrivacyOpen(false)}
+                      extra={() => ({ savedPlaces: saved, lastPickup: pickup })}
+                      forgetLocal={() => {
+                        for (const k of [`safar.saved.${me.id}`, `safar.activeTrip.${me.id}`, 'safar.pickup']) localStorage.removeItem(k);
+                      }} />
+      )}
       <div className="r-body">
         <aside className="r-panel">
           {!tripId ? (

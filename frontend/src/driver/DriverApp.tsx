@@ -7,7 +7,9 @@ import { fmtDate, fmtKm, fmtMoney, fmtTime, haversineKm, inIndia, placeName } fr
 import { Segmented } from '../shared/ui';
 import { PlaceSearch, describe, useAddress } from '../shared/places';
 import { useLocalStorage, usePoll } from '../shared/hooks';
-import { signOut, useSession } from '../shared/auth';
+import { useSession } from '../shared/auth';
+import { logOut } from '../shared/api';
+import { AccountPanel, LegalLinks, TermsCheck } from '../shared/privacy';
 import { useOtpLogin } from '../shared/login';
 import { MovingMarker, RouteLine, currentPosition, metres, pointAlong, useGps, useRoute } from '../shared/route';
 import { Circle } from 'react-leaflet';
@@ -27,7 +29,7 @@ export default function DriverApp() {
   if (!profile || profile.id !== session.subject) {
     return <Onboarding id={session.subject} name={session.name ?? ''} phone={session.phone ?? ''} onDone={setProfile} />;
   }
-  return <Dashboard profile={profile} onLogout={signOut} />;
+  return <Dashboard profile={profile} onLogout={() => void logOut()} onDeleted={() => setProfile(null)} />;
 }
 
 function Brand() {
@@ -67,12 +69,13 @@ function PhoneLogin() {
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [code, setCode] = useState('');
+  const [agreed, setAgreed] = useState(false);
   const login = useOtpLogin('DRIVER');
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (name.trim().length < 2) return login.setError('Please enter your full name.');
     if (!login.sent) void login.sendCode(phone);
-    else void login.verify(phone, code, name.trim());
+    else void login.verify(phone, code, name.trim(), agreed);
   };
   return (
     <OnboardShell step={1} title="Become a Safar partner" sub="Sign up with your mobile number. We will send you a one-time code.">
@@ -90,8 +93,9 @@ function PhoneLogin() {
           </label>
         )}
         {login.sent?.devOtp && <p className="notice notice-warn">Demo mode (no SMS gateway). Your code is <b>{login.sent.devOtp}</b></p>}
+        {login.sent && <TermsCheck checked={agreed} onChange={setAgreed} />}
         {login.error && <p className="error"><Icon name="alert" size={16} />{login.error}</p>}
-        <button className="btn btn-primary btn-lg btn-block" disabled={login.busy}>
+        <button className="btn btn-primary btn-lg btn-block" disabled={login.busy || (!!login.sent && !agreed)}>
           {login.busy ? 'Please wait…' : login.sent ? 'Verify and continue' : 'Send code'}
         </button>
         {login.sent && (
@@ -103,6 +107,7 @@ function PhoneLogin() {
             </button>
           </div>
         )}
+        <LegalLinks />
       </form>
     </OnboardShell>
   );
@@ -168,14 +173,15 @@ function Onboarding({ id, name, phone, onDone }: { id: string; name: string; pho
         {error && <p className="error"><Icon name="alert" size={16} />{error}</p>}
         <button className="btn btn-primary btn-lg btn-block" disabled={busy}>{busy ? 'Registering…' : 'Start earning'}</button>
         <p className="hint">Your name and vehicle number are saved on this phone and shown to travellers on your rides.</p>
-        <button type="button" className="btn-link" onClick={signOut}>Use a different number</button>
+        <button type="button" className="btn-link" onClick={() => void logOut()}>Use a different number</button>
       </form>
     </OnboardShell>
   );
 }
 
-function Dashboard({ profile, onLogout }: { profile: Profile; onLogout: () => void }) {
+function Dashboard({ profile, onLogout, onDeleted }: { profile: Profile; onLogout: () => void; onDeleted: () => void }) {
   const [error, setError] = useState<string>();
+  const [privacyOpen, setPrivacyOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [otp, setOtp] = useState('');
   const [summary, setSummary] = useState<Trip | null>(null);
@@ -275,11 +281,20 @@ function Dashboard({ profile, onLogout }: { profile: Profile; onLogout: () => vo
                 onClick={() => setDuty(!onDuty)} title={me?.status === 'BUSY' ? 'Finish your ride first' : ''}>
           <span className="d-switch"><span className="d-knob" /></span>{onDuty ? 'On duty' : 'Off duty'}
         </button>
+        <button className="btn btn-ghost d-logout" title="Your data and privacy" onClick={() => setPrivacyOpen(true)}>
+          <Icon name="shield" size={17} /><span>Privacy</span>
+        </button>
         <button className="btn btn-ghost d-logout" title="Log out"
-                onClick={() => { void api.setStatus(profile.id, 'OFFLINE').catch(() => {}); onLogout(); }}>
+                onClick={() => { void api.setStatus(profile.id, 'OFFLINE').catch(() => {}).finally(onLogout); }}>
           <Icon name="logout" size={17} /><span>Log out</span>
         </button>
       </header>
+      {privacyOpen && (
+        <AccountPanel who="Partner" onClose={() => setPrivacyOpen(false)}
+                      extra={async () => ({ partnerProfile: await api.driver(profile.id).catch(() => null), savedOnThisDevice: profile })}
+                      beforeDelete={() => api.deletePartnerProfile(profile.id)}
+                      forgetLocal={onDeleted} />
+      )}
 
       <div className="d-body">
 

@@ -94,6 +94,41 @@ In Google Cloud Console (APIs & Services), enable billing on the project, then c
 Also set a budget alert and per-API quotas. Each search uses Places autocomplete plus Text Search.
 If Google refuses a key, that part falls back to OpenStreetMap by itself. The Admin console's breaker tiles show when this happens.
 
+## 5a. Legal pages and privacy
+
+Indian law requires the Terms, a Privacy Policy and a named **Grievance Officer** (IT Rules 2021, DPDP Act 2023).
+Safar ships them at `https://your-domain/legal/terms.html` and `/legal/privacy.html`. The apps link to them, and
+nobody can sign up without ticking "I agree". Fill in who runs the service in `.env.production` (`deploy.sh` asks):
+
+| Setting | What it is |
+| --- | --- |
+| `LEGAL_OPERATOR` | Legal name of the company or person running the service (required) |
+| `LEGAL_ADDRESS` | Registered address (required) |
+| `GRIEVANCE_EMAIL` | Grievance Officer's email (required); `GRIEVANCE_OFFICER`, `GRIEVANCE_PHONE` optional |
+| `SUPPORT_EMAIL` | Where riders and partners write for help |
+| `LEGAL_JURISDICTION` | City for disputes, e.g. `Pune, Maharashtra` |
+| `TRIP_RETENTION_DAYS` | Ride records are deleted this many days after they end (default 90) |
+
+trip-service refuses to start in production without the three required ones. The pages are a solid starting point
+written for this app; have a lawyer review them for your business before launch (the text is in
+`frontend/public/legal/`). When you change them in substance, bump `POLICY_VERSION` in `LegalProperties.java`.
+
+What the app does for privacy and security:
+- **Consent:** sign-up needs the terms box ticked; the version and time are stored (`consent:{id}` in Redis).
+- **Your data:** travellers and partners can download everything held about them (Privacy, Download my data) and
+  delete their account (Privacy, Delete my account). Deletion signs them out on every device. Their rides are kept for the other
+  party's records, but without their name or number. A traveller's pickup and drop are cut to the area (about 1 km).
+- **No phone numbers to strangers:** account ids contain the mobile number, so riders see their partner (and the cars on
+  the map) by a pseudonym, and partners see riders by one. A rider follows their partner's position only during the ride.
+- **Retention:** rides expire automatically after `TRIP_RETENTION_DAYS`; login codes after 5 minutes (hashed).
+- **Sign-out is real:** signing out revokes the token on every service, not only in the browser.
+- **Audit log:** admin sign-ins (and failed attempts, with IP), support cancellations, suspensions and
+  account deletions are recorded. Open it at Admin, Audit log.
+- **Headers:** HTTPS with HSTS (Caddy); a strict Content-Security-Policy (only Safar's own scripts run), no framing,
+  no sniffing, a restricted Permissions-Policy (nginx). `robots.txt` keeps the partner and admin apps out of search engines.
+- **Breach duty:** under the DPDP Act you must tell the Data Protection Board and the people affected about a personal data
+  breach. Keep `./deploy/deploy.sh logs` and the audit log for that.
+
 ## 6. Running it
 
 ```bash
@@ -121,6 +156,7 @@ Safar is ready to host, and these parts are complete:
 - Booking, matching, offers, rides, ratings and earnings.
 - Live maps, SMS login and the admin console.
 - HTTPS, backups and health checks.
+- Terms, Privacy Policy, consent, data download, account deletion, retention, revocable sign-in and an audit log (section 5a).
 
 For a public commercial launch in India, also plan for:
 
@@ -130,7 +166,8 @@ For a public commercial launch in India, also plan for:
   verification aren't collected or checked yet. Most states require these for commercial ride-hailing, along with an aggregator licence.
 - **Partner profile on the server:** a partner's vehicle details are kept on their phone. A partner who switches phones signs
   up again with the same number, and their trips and earnings are still there.
-- **Legal pages:** terms of service, a privacy policy (India's DPDP Act), and a grievance officer contact.
+- **Legal review:** the Terms and Privacy Policy pages (section 5a) are generic. Have them reviewed for your company,
+  and register for GST and any aggregator licence your state requires.
 - **Routing at scale:** with real traffic, use the Google key, or run your own OSRM and Photon servers and set `ROUTING_URL` and `GEOCODER_URL`.
   The public OpenStreetMap servers are not meant for production load.
 - **More than one server:** this setup runs on one machine. The four services are stateless and can run several copies

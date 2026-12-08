@@ -312,7 +312,6 @@ public class DriverGeoRepository {
         return stale.size();
     }
 
-    /** Removes a driver completely: profile, heartbeat and every geo index. */
     public void suspend(String driverId) {
         redis.opsForSet().add(SUSPENDED_KEY, driverId);
     }
@@ -326,6 +325,25 @@ public class DriverGeoRepository {
         return ids == null ? Set.of() : ids;
     }
 
+    /** Which partner a trip went to, so its rider can follow them without learning their id (a day). */
+    public void rememberTripDriver(String tripId, String driverId) {
+        redis.opsForValue().set("trip-driver:" + tripId, driverId, java.time.Duration.ofDays(1));
+    }
+
+    public Optional<String> driverForTrip(String tripId) {
+        return Optional.ofNullable(redis.opsForValue().get("trip-driver:" + tripId));
+    }
+
+    /** For two minutes after deletion, pings from an app still open are refused instead of re-creating the profile. */
+    public void markDeleted(String driverId) {
+        redis.opsForValue().set("drivers:deleted:" + driverId, "1", java.time.Duration.ofMinutes(2));
+    }
+
+    public boolean recentlyDeleted(String driverId) {
+        return Boolean.TRUE.equals(redis.hasKey("drivers:deleted:" + driverId));
+    }
+
+    /** Removes a driver completely: profile, heartbeat and every geo index. */
     public void remove(String driverId) {
         for (VehicleType type : indexedTypes()) {
             redis.opsForZSet().remove(geoKey(type), driverId);

@@ -21,7 +21,7 @@ import java.util.function.UnaryOperator;
 /**
  * Trips in Redis, so they survive restarts and every trip-service replica sees the same data.
  * <pre>
- *   trip:{id}               JSON of the trip (expires 30 days after its last change)
+ *   trip:{id}               JSON of the trip (expires TRIP_RETENTION_DAYS after its last change, default 90)
  *   trips:all               ZSET tripId -> createdAt millis
  *   trips:rider:{riderId}   ZSET tripId -> createdAt millis
  *   trips:driver:{driverId} ZSET tripId -> createdAt millis
@@ -35,7 +35,7 @@ public class RedisTripRepository implements TripRepository {
 
     static final String ALL = "trips:all";
     static final String ACTIVE = "trips:active";
-    private static final Duration TTL = Duration.ofDays(30);
+    public static final Duration DEFAULT_RETENTION = Duration.ofDays(90);
     private static final int MAX_CAS_ATTEMPTS = 20;
 
     /**
@@ -65,9 +65,16 @@ public class RedisTripRepository implements TripRepository {
             .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 
     private final StringRedisTemplate redis;
+    private final Duration retention;
 
     public RedisTripRepository(StringRedisTemplate redis) {
+        this(redis, DEFAULT_RETENTION);
+    }
+
+    /** @param retention how long a trip is kept after its last change; then Redis deletes it (data minimisation) */
+    public RedisTripRepository(StringRedisTemplate redis, Duration retention) {
         this.redis = redis;
+        this.retention = retention;
     }
 
     static String tripKey(String id) {
@@ -113,21 +120,26 @@ public class RedisTripRepository implements TripRepository {
         Long ok = redis.execute(CAS,
                 List.of(tripKey(trip.id()), ALL, "trips:rider:" + trip.riderId(), driverIndex, ACTIVE),
                 expectedVersion, json(trip), trip.id(), Long.toString(trip.createdAt().toEpochMilli()),
-                trip.status().isTerminal() ? "0" : "1", Long.toString(TTL.toSeconds()));
+                trip.status().isTerminal() ? "0" : "1", Long.toString(retention.toSeconds()));
         return ok != null && ok == 1L;
     }
 
     @Override
     public List<Trip> search(String riderId, String driverId, Boolean active, int limit) {
         int max = Math.max(1, Math.min(limit, 200));
-        Collection<String> ids;
+        List<String> ids;
+        String index;
         if (riderId != null) {
-            ids = newestFirst("trips:rider:" + riderId, 500);
+            index = "trips:rider:" + riderId;
+            ids = newestFirst(index, 500);
         } else if (driverId != null) {
-            ids = newestFirst("trips:driver:" + driverId, 500);
+            index = "trips:driver:" + driverId;
+            ids = newestFirst(index, 500);
         } else if (Boolean.TRUE.equals(active)) {
-            ids = Objects.requireNonNullElse(redis.opsForSet().members(ACTIVE), Set.of());
+            index = null;
+            ids = new ArrayList<>(Objects.requireNonNullElse(redis.opsForSet().members(ACTIVE), Set.<String>of()));
         } else {
+            index = ALL;
             ids = newestFirst(ALL, Boolean.FALSE.equals(active) ? 1000 : max);
         }
         if (ids.isEmpty()) {
@@ -136,10 +148,19 @@ public class RedisTripRepository implements TripRepository {
         List<String> keys = ids.stream().map(RedisTripRepository::tripKey).toList();
         List<String> values = Objects.requireNonNullElse(redis.opsForValue().multiGet(keys), List.of());
         List<Trip> found = new ArrayList<>();
-        for (String v : values) {
+        List<String> expired = new ArrayList<>();
+        for (int i = 0; i < values.size(); i++) {
+            String v = values.get(i);
             if (v != null) {
                 found.add(read(v));
+            } else {
+                expired.add(ids.get(i));
             }
+        }
+        // Trips past the retention period are gone: drop their ids from the index that still listed them.
+        if (!expired.isEmpty()) {
+            if (index != null) redis.opsForZSet().remove(index, expired.toArray());
+            else redis.opsForSet().remove(ACTIVE, expired.toArray());
         }
         return found.stream()
                 .filter(t -> riderId == null || riderId.equals(t.riderId()))
@@ -153,6 +174,17 @@ public class RedisTripRepository implements TripRepository {
     private List<String> newestFirst(String key, int count) {
         Set<String> ids = redis.opsForZSet().reverseRange(key, 0, count - 1);
         return ids == null ? List.of() : new ArrayList<>(ids);
+    }
+
+    @Override
+    public void dropIndexes(String personId) {
+        redis.delete(List.of("trips:rider:" + personId, "trips:driver:" + personId));
+    }
+
+    @Override
+    public int pruneExpired(java.time.Instant now) {
+        Long n = redis.opsForZSet().removeRangeByScore(ALL, 0, now.minus(retention).toEpochMilli());
+        return n == null ? 0 : n.intValue();
     }
 
     @Override

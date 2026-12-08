@@ -105,6 +105,17 @@ configure() {
   esac
 
   echo
+  echo "  Legal details for the Terms, Privacy Policy and grievance contact (required by Indian law)."
+  ask LEGAL_OPERATOR "Company or person running this service (legal name)"
+  ask LEGAL_ADDRESS "Registered address"
+  ask SUPPORT_EMAIL "Support email for riders and partners"
+  ask GRIEVANCE_OFFICER "Grievance Officer's name"
+  ask GRIEVANCE_EMAIL "Grievance Officer's email" "$(get SUPPORT_EMAIL)"
+  ask GRIEVANCE_PHONE "Grievance Officer's phone (optional)"
+  ask LEGAL_JURISDICTION "City for disputes, e.g. Pune, Maharashtra"
+  ask TRIP_RETENTION_DAYS "Days to keep ride records" "90"
+
+  echo
   echo "  Google Maps (recommended): precise routes, all places in search, map tiles. Leave empty to use OpenStreetMap."
   ask GOOGLE_MAPS_API_KEY "Google Maps server key (Routes, Places (New), Geocoding)" "" secret
   ask GOOGLE_MAPS_BROWSER_KEY "Google Maps browser key for map tiles (restricted to https://$(get DOMAIN)/*)" "" secret

@@ -15,16 +15,25 @@ import org.springframework.web.bind.annotation.*;
 public class AuthController {
 
     private final AuthService auth;
+    private final com.rideshare.trip.privacy.ConsentStore consent;
+    private final org.springframework.beans.factory.ObjectProvider<com.rideshare.common.security.TokenRevocation> revocation;
+    private final org.springframework.beans.factory.ObjectProvider<com.rideshare.common.security.AuditLog> audit;
 
-    public AuthController(AuthService auth) {
+    public AuthController(AuthService auth, com.rideshare.trip.privacy.ConsentStore consent,
+                          org.springframework.beans.factory.ObjectProvider<com.rideshare.common.security.TokenRevocation> revocation,
+                          org.springframework.beans.factory.ObjectProvider<com.rideshare.common.security.AuditLog> audit) {
         this.auth = auth;
+        this.consent = consent;
+        this.revocation = revocation;
+        this.audit = audit;
     }
 
     public record CodeRequest(@NotBlank String phone, @NotNull AuthService.Kind role) {
     }
 
+    /** acceptTerms: the person ticked "I agree to the Terms of Service and Privacy Policy" (required). */
     public record VerifyRequest(@NotBlank String phone, @NotNull AuthService.Kind role, @NotBlank String otp,
-                                @Size(max = 60) String name) {
+                                @Size(max = 60) String name, Boolean acceptTerms) {
     }
 
     public record AdminRequest(@NotBlank String password) {
@@ -37,12 +46,36 @@ public class AuthController {
 
     @PostMapping("/verify")
     public Tokens.Issued verify(@Valid @RequestBody VerifyRequest body) {
-        return auth.verify(body.phone(), body.role(), body.otp(), body.name());
+        if (!Boolean.TRUE.equals(body.acceptTerms())) {
+            throw new IllegalArgumentException("Please accept the Terms of Service and Privacy Policy to continue.");
+        }
+        Tokens.Issued issued = auth.verify(body.phone(), body.role(), body.otp(), body.name());
+        consent.record(issued.subject());
+        return issued;
     }
 
     @PostMapping("/admin")
     public Tokens.Issued admin(@Valid @RequestBody AdminRequest body) {
-        return auth.admin(body.password());
+        var log = audit.getIfAvailable();
+        try {
+            Tokens.Issued issued = auth.admin(body.password());
+            if (log != null) log.record("admin", "admin.login", null, null);
+            return issued;
+        } catch (AuthService.LoginFailed | AuthService.TooManyRequests e) {
+            if (log != null) log.record("unknown", "admin.login-failed", null, e.getMessage());
+            throw e;
+        }
+    }
+
+    /** Signs out this login token everywhere (it stops working on every service at once). */
+    @PostMapping("/logout")
+    public org.springframework.http.ResponseEntity<Void> logout() {
+        var a = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        var r = revocation.getIfAvailable();
+        if (a instanceof org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken j && r != null) {
+            r.revoke(j.getToken().getId(), j.getToken().getExpiresAt());
+        }
+        return org.springframework.http.ResponseEntity.noContent().build();
     }
 
     @ExceptionHandler(AuthService.LoginFailed.class)

@@ -231,6 +231,55 @@ public class TripService {
      * A booking whose ride.requested got no answer (matching-service down, event stuck) must not leave the
      * rider staring at "searching" forever: after the timeout it fails visibly and the rider can rebook.
      */
+    /**
+     * The rider deleted their account: their rides stay (partners' earnings, accounts) but are re-labelled to an
+     * anonymous id with pickup and drop reduced to the area. Refused while they have a ride in progress.
+     * @return how many rides were anonymised
+     */
+    public int forgetRider(String riderId) {
+        requireNoActive(repository.search(riderId, null, true, 10));
+        String anon = "deleted-" + java.util.HexFormat.of().formatHex(randomBytes());
+        int n = 0;
+        for (Trip t : repository.search(riderId, null, null, 200)) {
+            repository.update(t.id(), x -> x.forgetRider(anon, clock.instant()));
+            n++;
+        }
+        repository.dropIndexes(riderId);
+        return n;
+    }
+
+    /** The partner deleted their account: riders keep the rides in their history, without the partner's id. */
+    public int forgetDriver(String driverId) {
+        requireNoActive(repository.search(null, driverId, true, 10));
+        String anon = "deleted-" + java.util.HexFormat.of().formatHex(randomBytes());
+        int n = 0;
+        for (Trip t : repository.search(null, driverId, null, 200)) {
+            repository.update(t.id(), x -> x.forgetDriver(anon, clock.instant()));
+            n++;
+        }
+        repository.dropIndexes(driverId);
+        return n;
+    }
+
+    private static void requireNoActive(java.util.List<Trip> active) {
+        if (!active.isEmpty()) {
+            throw new IllegalTransitionException("Finish or cancel your current ride before deleting your account");
+        }
+    }
+
+    private byte[] randomBytes() {
+        byte[] b = new byte[5];
+        random.nextBytes(b);
+        return b;
+    }
+
+    /** Every 6 hours: drop index entries of rides past the retention period (Redis already deleted the rides). */
+    @Scheduled(fixedDelayString = "PT6H", initialDelayString = "PT1M")
+    public void pruneExpired() {
+        int n = repository.pruneExpired(clock.instant());
+        if (n > 0) log.info("Dropped {} expired rides from the index", n);
+    }
+
     @Scheduled(fixedDelayString = "PT10S", initialDelayString = "PT10S")
     public void expireUnmatched() {
         Instant cutoff = clock.instant().minus(matchTimeout);

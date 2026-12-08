@@ -12,7 +12,8 @@ import java.util.List;
 
 /**
  * With SAFAR_ENV=production the service refuses to start on settings that are only safe for a demo:
- * login codes shown on screen, no SMS provider, a weak admin password or a known sign-in secret.
+ * login codes shown on screen, no SMS provider, a weak admin password, a known sign-in secret, or no
+ * operator and grievance contact for the legal pages.
  */
 @Component
 public class ProductionGuard {
@@ -22,8 +23,13 @@ public class ProductionGuard {
     static final List<String> WEAK_PASSWORDS = List.of("safar-admin", "admin", "password", "changeme", "change-me");
 
     public ProductionGuard(@Value("${safar.env:development}") String env, AuthProperties auth, SmsProperties sms,
-                           JwtProperties jwt) {
+                           JwtProperties jwt, com.rideshare.trip.privacy.LegalProperties legal) {
         List<String> problems = problems(env, auth, sms, jwt);
+        if ("production".equalsIgnoreCase(env) && !legal.complete()) {
+            problems = new ArrayList<>(problems);
+            problems.add("set LEGAL_OPERATOR, LEGAL_ADDRESS and GRIEVANCE_EMAIL: the Terms, Privacy Policy and "
+                    + "grievance contact must name who runs the service");
+        }
         if (!problems.isEmpty()) {
             throw new IllegalStateException("Not safe to run in production:\n  - " + String.join("\n  - ", problems)
                     + "\nFix these in .env.production (see DEPLOY.md), or unset SAFAR_ENV for a local demo.");

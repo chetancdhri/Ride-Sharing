@@ -13,3 +13,4 @@ dist/
 .env.production
 backups/
 target-run/
+dump.rdb

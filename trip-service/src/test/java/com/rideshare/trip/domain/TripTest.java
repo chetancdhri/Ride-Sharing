@@ -102,4 +102,22 @@ class TripTest {
         assertThat(declined.offer()).isNull();
         assertThatThrownBy(() -> declined.acceptOffer("d1", t)).isInstanceOf(OfferNotAvailableException.class);
     }
+
+    @Test
+    void forgettingTheRiderKeepsTheRideButNotWhoOrWhereExactly() {
+        Trip t = new Trip("t9", "rider-9876543210", VehicleType.AUTO,
+                new GeoPoint(18.52049, 73.85671, "Home", "12 MG Road, Pune 411001", "Pune"), new GeoPoint(18.5, 73.9),
+                TripStatus.COMPLETED, null, PaymentMethod.CASH, "1234", "partner-9123456789", 3, null, 5, null,
+                Instant.EPOCH, Instant.EPOCH, 4);
+        Trip f = t.forgetRider("deleted-abc", Instant.EPOCH.plusSeconds(5));
+        assertThat(f.riderId()).isEqualTo("deleted-abc");
+        assertThat(f.driverId()).isEqualTo("partner-9123456789");
+        assertThat(f.pickup().lat()).isEqualTo(18.52);
+        assertThat(f.pickup().lon()).isEqualTo(73.86);
+        assertThat(f.pickup().label()).isNull();
+        assertThat(f.pickup().address()).isNull();
+        assertThat(f.otp()).isNull();
+        assertThat(f.version()).isEqualTo(5);
+        assertThat(t.forgetDriver("deleted-x", Instant.EPOCH).driverId()).isEqualTo("deleted-x");
+    }
 }

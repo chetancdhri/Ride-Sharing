@@ -12,7 +12,7 @@
 .r-user { display: flex; align-items: center; gap: 10px; padding-left: 12px; border-left: 1px solid var(--line); }
 .r-user .avatar { width: 32px; height: 32px; font-size: 14px; }
 .r-user-name { font-weight: 600; }
-.r-signout { padding: 7px 10px; }
+.r-signout, .r-privacy { padding: 7px 10px; }
 
 /* ---------- layout: planning panel on the left, map on the right ---------- */
 .r-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 430px 1fr; }
@@ -191,7 +191,7 @@
   .r-map { order: -1; }
   .r-panel { overflow: visible; border-right: 0; border-top: 1px solid var(--line); }
   .r-section { padding: 18px 16px; }
-  .r-drive, .r-city, .r-user-name, .r-signout span { display: none; }
+  .r-drive, .r-city, .r-user-name, .r-signout span, .r-privacy span { display: none; }
   .r-top { padding: 0 14px; gap: 10px; }
   .r-signin { grid-template-columns: 1fr; }
   .r-pitch { padding: 32px 24px; }

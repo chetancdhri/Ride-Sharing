@@ -15,8 +15,12 @@ public class SecurityConfig {
     SecurityFilterChain api(HttpSecurity http) throws Exception {
         return PlatformSecurity.base(http).authorizeHttpRequests(a -> a
                 .requestMatchers("/actuator/health/**", "/actuator/info", "/error").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/v1/auth/logout").authenticated()
                 .requestMatchers(HttpMethod.POST, "/api/v1/auth/**").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/v1/legal").permitAll()
                 .requestMatchers("/api/v1/trips/**", "/api/v1/trips").authenticated()
+                .requestMatchers("/api/v1/me/**", "/api/v1/me").hasAnyRole("RIDER", "DRIVER")
+                .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
                 .requestMatchers("/actuator/**").hasRole("ADMIN")
                 .anyRequest().denyAll()
         ).build();

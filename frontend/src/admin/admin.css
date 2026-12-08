@@ -33,6 +33,7 @@
 .a-head-controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .a-control { display: inline-flex; align-items: center; gap: 6px; background: var(--surface); border: 1px solid var(--line-2); border-radius: var(--radius-sm); padding: 0 4px 0 10px; color: var(--muted); }
 .a-control select { max-width: 220px; border: 0; background: none; font: inherit; font-weight: 500; color: var(--text); padding: 7px 4px; outline: none; cursor: pointer; }
+.a-control input { width: 240px; border: 0; background: none; font: inherit; color: var(--text); padding: 7px 4px; outline: none; }
 .a-control:focus-within { border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-100); }
 
 .a-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }

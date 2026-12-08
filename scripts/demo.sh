@@ -29,7 +29,7 @@ json() { curl -sf -H 'Content-Type: application/json' "$@"; }
 ADMIN="Authorization: Bearer $(json -d "{\"password\":\"$ADMIN_PASSWORD\"}" "$TRIP/api/v1/auth/admin" | jq -r .token)"
 rider_login() { # phone -> bearer header
   local code; code=$(json -d "{\"phone\":\"$1\",\"role\":\"RIDER\"}" "$TRIP/api/v1/auth/otp" | jq -r .devOtp)
-  echo "Authorization: Bearer $(json -d "{\"phone\":\"$1\",\"role\":\"RIDER\",\"otp\":\"$code\",\"name\":\"Demo Rider\"}" "$TRIP/api/v1/auth/verify" | jq -r .token)"
+  echo "Authorization: Bearer $(json -d "{\"phone\":\"$1\",\"role\":\"RIDER\",\"otp\":\"$code\",\"name\":\"Demo Rider\",\"acceptTerms\":true}" "$TRIP/api/v1/auth/verify" | jq -r .token)"
 }
 # A fresh number each run (login codes are rate-limited per number).
 PHONE="9$(rand_chars '0-9' 9)"
@@ -90,15 +90,17 @@ ride=$(R -sf -X POST "$TRIP/api/v1/trips" -H 'Content-Type: application/json' -d
 jq -c '{id, status, fare: .fare.totalFare, currency: .fare.currency, otp}' <<<"$ride"
 ride=$(wait_settled "$(jq -r .id <<<"$ride")" R)
 jq -c '{status, driverId, pickupEtaMinutes, otp}' <<<"$ride"
-echo "  (auto-2 should beat the closer auto-1: rating-weighted cost 0.6+0.1 < 0.15+0.8)"
+echo "  (the traveller sees their partner by pseudonym, never by the id that holds their mobile number)"
 rid=$(jq -r .id <<<"$ride"); otp=$(jq -r .otp <<<"$ride")
+driver=$(A -sf "$TRIP/api/v1/trips/$rid" | jq -r .driverId)
+echo "  operations see the partner: $driver (auto-2 should beat the closer auto-1: rating-weighted cost 0.6+0.1 < 0.15+0.8)"
 
 step "Assigned driver is BUSY and gone from the geo index"
 sleep 1
 A -sf "$LOC/api/v1/drivers/nearby?lat=$PLAT&lon=$PLON&radiusKm=5&vehicleType=AUTO" | jq -c '[.[].driverId]'
 
 step "Driver's view of the trip hides the OTP"
-A -sf "$TRIP/api/v1/trips?driverId=$(jq -r .driverId <<<"$ride")&active=true" | jq -c '.[0] | {status, otp}'
+A -sf "$TRIP/api/v1/trips?driverId=$driver&active=true" | jq -c '.[0] | {status, otp}'
 
 step "Wrong OTP is refused (422), the rider's OTP starts the ride"
 A -s -o /dev/null -w "  start with OTP 0000 -> HTTP %{http_code}\n" -X POST "$TRIP/api/v1/trips/$rid/start" \
@@ -113,7 +115,7 @@ A -sf "$LOC/api/v1/drivers/nearby?lat=$PLAT&lon=$PLON&radiusKm=5&vehicleType=AUT
 step "Traveller rates the driver 5 stars -> trip.rated -> location-service updates the average"
 R -sf -X POST "$TRIP/api/v1/trips/$rid/rating" -H 'Content-Type: application/json' -d '{"stars":5}' | jq -c '{status, rating}'
 sleep 1
-A -sf "$LOC/api/v1/drivers/$(jq -r .driverId <<<"$ride")" | jq -c '{driverId, rating}'
+A -sf "$LOC/api/v1/drivers/$driver" | jq -c '{driverId, rating}'
 
 step "Illegal transition is rejected (409)"
 A -s -o /dev/null -w "  complete an already-completed trip -> HTTP %{http_code}\n" -X POST "$TRIP/api/v1/trips/$rid/complete"

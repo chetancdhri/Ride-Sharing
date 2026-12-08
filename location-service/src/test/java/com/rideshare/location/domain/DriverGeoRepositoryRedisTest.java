@@ -185,4 +185,34 @@ class DriverGeoRepositoryRedisTest {
         assertThat(service.setStatus("partner-1", com.rideshare.common.events.DriverStatus.AVAILABLE)).isTrue();
         assertThat(service.suspendedIds()).isEmpty();
     }
+
+    @Test
+    void ridersFollowTheirPartnerByTripOnlyWhileTheRideIsOnAndDeletedPartnersStayGone() {
+        @SuppressWarnings("unchecked")
+        var kafka = (org.springframework.kafka.core.KafkaTemplate<String, String>) org.mockito.Mockito.mock(
+                org.springframework.kafka.core.KafkaTemplate.class);
+        org.mockito.Mockito.when(kafka.send(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString())).thenReturn(new java.util.concurrent.CompletableFuture<>());
+        var service = new LocationService(repo, kafka, clock);
+        service.setRegisteredDrivers(new RegisteredDrivers(true));
+        repo.updateLocation("partner-1", VehicleType.CAB, 12.976, 77.607, 4.5);
+        assertThat(service.forTrip("trip-1")).isEmpty();
+
+        service.assignTrip("partner-1", "trip-1");
+        var during = service.forTrip("trip-1").orElseThrow();
+        assertThat(during.latitude()).isEqualTo(12.976);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.deleteAccount("partner-1"))
+                .isInstanceOf(LocationService.OnRideException.class);
+
+        service.releaseTrip("partner-1", "trip-1");
+        var after = service.forTrip("trip-1").orElseThrow();
+        assertThat(after.latitude()).isZero();
+        assertThat(after.longitude()).isZero();
+
+        service.deleteAccount("partner-1");
+        assertThat(repo.find("partner-1")).isEmpty();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.updateLocation("partner-1", VehicleType.CAB,
+                12.976, 77.607, 4.5, null, null)).isInstanceOf(LocationService.DeletedException.class);
+        assertThat(repo.find("partner-1")).isEmpty();
+    }
 }

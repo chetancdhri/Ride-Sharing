@@ -27,6 +27,7 @@ spring:
 trips:
   store: ${TRIPS_STORE:redis}          # redis (survives restarts) or memory
   match-timeout: 45s                    # a booking with no answer from matching by then fails visibly
+  retention-days: ${TRIP_RETENTION_DAYS:90}   # rides are deleted this long after their last change (privacy policy)
 
 clients:
   pricing:
@@ -97,6 +98,18 @@ auth:
     twilio-from: ${TWILIO_FROM:}
     webhook-url: ${SMS_WEBHOOK_URL:}
     webhook-token: ${SMS_WEBHOOK_TOKEN:}
+
+# Who runs this service: shown in the Terms, Privacy Policy and grievance contact (/legal/). The grievance
+# email and address are required in production (IT Rules 2021, DPDP Act 2023). See DEPLOY.md.
+legal:
+  operator: ${LEGAL_OPERATOR:}
+  address: ${LEGAL_ADDRESS:}
+  support-email: ${SUPPORT_EMAIL:}
+  grievance-name: ${GRIEVANCE_OFFICER:}
+  grievance-email: ${GRIEVANCE_EMAIL:}
+  grievance-phone: ${GRIEVANCE_PHONE:}
+  jurisdiction: ${LEGAL_JURISDICTION:}
+  retention-days: ${TRIP_RETENTION_DAYS:90}
 
 # Login tokens: the same JWT_SECRET on every service (run.sh generates one; never commit it).
 security:

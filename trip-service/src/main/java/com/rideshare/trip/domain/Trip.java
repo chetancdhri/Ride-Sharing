@@ -114,6 +114,38 @@ public record Trip(
         return copy(status, null, driverId, pickupEtaMinutes, failureReason, rating, updatedAt, version);
     }
 
+    /**
+     * The same trip shown with other ids for the people in it (pseudonyms instead of ids that contain a mobile
+     * number). Only for answers sent to someone; never stored.
+     */
+    public Trip withIds(java.util.function.UnaryOperator<String> rider, java.util.function.UnaryOperator<String> driver) {
+        Offer o = offer == null ? null
+                : new Offer(driver.apply(offer.driverId()), offer.distanceKm(), offer.etaMinutes(), offer.expiresAt(), offer.attempt());
+        return new Trip(id, rider.apply(riderId), vehicleType, pickup, dropoff, status, fare, paymentMethod, otp,
+                driverId == null ? null : driver.apply(driverId), pickupEtaMinutes, failureReason, rating, o, createdAt,
+                updatedAt, version);
+    }
+
+    /**
+     * After the rider deleted their account: the ride is kept for the partner's earnings and the accounts, but no
+     * longer points to the rider, and pickup and drop are reduced to the area (about 1 km), without addresses.
+     */
+    public Trip forgetRider(String anonymousId, Instant at) {
+        return new Trip(id, anonymousId, vehicleType, coarse(pickup), coarse(dropoff), status, fare, paymentMethod, null,
+                driverId, pickupEtaMinutes, failureReason, rating, null, createdAt, at, version + 1);
+    }
+
+    /** After the partner deleted their account: the rider keeps the ride in their history, without the partner's id. */
+    public Trip forgetDriver(String anonymousId, Instant at) {
+        return new Trip(id, riderId, vehicleType, pickup, dropoff, status, fare, paymentMethod, otp, anonymousId,
+                pickupEtaMinutes, failureReason, rating, null, createdAt, at, version + 1);
+    }
+
+    private static GeoPoint coarse(GeoPoint p) {
+        if (p == null) return null;
+        return new GeoPoint(Math.round(p.lat() * 100) / 100.0, Math.round(p.lon() * 100) / 100.0, null, null, p.city());
+    }
+
     private Trip copy(TripStatus newStatus, String newOtp, String newDriver, Integer eta, String reason,
                       Integer newRating, Instant at, long newVersion) {
         return new Trip(id, riderId, vehicleType, pickup, dropoff, newStatus, fare, paymentMethod, newOtp, newDriver,

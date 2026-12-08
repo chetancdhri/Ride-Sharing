@@ -1,0 +1,6 @@
+User-agent: *
+Disallow: /admin/
+Disallow: /driver/
+Disallow: /api/
+Disallow: /svc/
+Allow: /legal/

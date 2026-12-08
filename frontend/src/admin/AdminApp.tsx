@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { saveSession, signOut, useSession } from '../shared/auth';
+import { saveSession, useSession } from '../shared/auth';
 import { Polyline, Rectangle, Tooltip } from 'react-leaflet';
-import { api, auth, type BreakerState, type DriverView, type GeoPoint, type ServiceName, type Trip, type TripStatus, type VehicleType } from '../shared/api';
+import { api, auth, logOut, type AuditEntry, type BreakerState, type DriverView, type GeoPoint, type ServiceName, type Trip, type TripStatus, type VehicleType } from '../shared/api';
 import { FlyTo, MapBase } from '../shared/MapBase';
 import { driverColor, driverIcon } from '../shared/icons';
 import { STATUS, SURGE_MAX, SURGE_RAMP, surgeColor } from '../shared/colors';
@@ -59,8 +59,8 @@ function AdminLogin() {
   );
 }
 
-type Page = 'overview' | 'rides' | 'partners' | 'services';
-const PAGES: Page[] = ['overview', 'rides', 'partners', 'services'];
+type Page = 'overview' | 'rides' | 'partners' | 'services' | 'audit';
+const PAGES: Page[] = ['overview', 'rides', 'partners', 'services', 'audit'];
 type Health = Record<ServiceName, { status: string; breaker?: BreakerState }>;
 
 /** Current page from the address (#rides …), so a refresh or a shared link opens the same page. */
@@ -112,6 +112,7 @@ function Console() {
     { id: 'rides', label: 'Rides', icon: 'list', count: active.length },
     { id: 'partners', label: 'Partners', icon: 'users', count: drivers?.length },
     { id: 'services', label: 'Services', icon: 'server', count: servicesDown || undefined, bad: true },
+    { id: 'audit', label: 'Audit log', icon: 'shield' },
   ];
 
   return (
@@ -133,7 +134,7 @@ function Console() {
           <a href="/driver/" target="_blank" rel="noreferrer"><Icon name="car" size={17} /><span>Partner app</span><Icon name="external" size={14} className="a-ext" /></a>
         </nav>
         <div className="a-nav-foot">
-          <a href="#" onClick={(e) => { e.preventDefault(); signOut(); }}><Icon name="logout" size={17} /><span>Sign out</span></a>
+          <a href="#" onClick={(e) => { e.preventDefault(); void logOut(); }}><Icon name="logout" size={17} /><span>Sign out</span></a>
         </div>
       </aside>
 
@@ -239,6 +240,7 @@ function Console() {
         {page === 'rides' && <RidesPage trips={trips ?? []} drivers={drivers ?? []} />}
         {page === 'partners' && <PartnersPage drivers={drivers ?? []} trips={trips ?? []} suspended={suspended ?? []} />}
         {page === 'services' && <ServicesPage health={health} />}
+        {page === 'audit' && <AuditPage />}
       </main>
     </div>
   );
@@ -508,6 +510,63 @@ function ServicesPage({ health }: { health?: Health }) {
           );
         })}
       </div>
+    </>
+  );
+}
+
+const AUDIT_LABEL: Record<string, { label: string; tone: 'good' | 'warn' | 'bad' | 'neutral' | 'info' }> = {
+  'admin.login': { label: 'Admin sign-in', tone: 'info' },
+  'admin.login-failed': { label: 'Failed admin sign-in', tone: 'bad' },
+  'ride.support-cancel': { label: 'Ride cancelled by support', tone: 'warn' },
+  'ride.complete': { label: 'Ride completed by support', tone: 'neutral' },
+  'partner.suspend': { label: 'Partner suspended', tone: 'bad' },
+  'partner.reinstate': { label: 'Partner reinstated', tone: 'good' },
+  'partner.delete': { label: 'Partner removed', tone: 'warn' },
+  'account.delete': { label: 'Account deleted by its owner', tone: 'warn' },
+  'data.export': { label: 'Personal data downloaded', tone: 'neutral' },
+};
+
+/** Who did what: sign-ins, support actions, account deletions and data downloads (newest first). */
+function AuditPage() {
+  const { data: entries, error } = usePoll(() => api.audit(300), 10_000, []);
+  const [filter, setFilter] = useState('');
+  const shown = (entries ?? []).filter((e: AuditEntry) => !filter
+    || [e.action, AUDIT_LABEL[e.action]?.label, e.actor, e.target, e.detail, e.ip].some((x) => x?.toLowerCase().includes(filter.toLowerCase())));
+  return (
+    <>
+      <header className="a-head">
+        <div>
+          <h1>Audit log</h1>
+          <p className="muted">Admin sign-ins, support actions on rides and partners, data downloads and account deletions. People who deleted their account appear by pseudonym.</p>
+        </div>
+        <div className="a-head-controls">
+          <label className="a-control"><Icon name="search" size={16} />
+            <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Search actions, people, rides" aria-label="Search the audit log" />
+          </label>
+        </div>
+      </header>
+      <section className="card">
+        {error && <p className="error"><Icon name="alert" size={16} />{String(error)}</p>}
+        <table className="a-table">
+          <thead><tr><th>When</th><th>Action</th><th>By</th><th>On</th><th>Details</th><th>From</th></tr></thead>
+          <tbody>
+            {shown.map((e, i) => {
+              const l = AUDIT_LABEL[e.action] ?? { label: e.action, tone: 'neutral' as const };
+              return (
+                <tr key={`${e.at}-${i}`}>
+                  <td className="nowrap">{fmtDate(e.at)} {fmtTime(e.at)}</td>
+                  <td><Badge tone={l.tone}>{l.label}</Badge></td>
+                  <td className="mono">{e.actor}</td>
+                  <td className="mono">{e.target ?? ''}</td>
+                  <td className="muted">{e.detail ?? ''}</td>
+                  <td className="mono muted">{e.ip ?? ''}</td>
+                </tr>
+              );
+            })}
+            {entries && shown.length === 0 && <tr><td colSpan={6} className="muted">Nothing recorded yet.</td></tr>}
+          </tbody>
+        </table>
+      </section>
     </>
   );
 }

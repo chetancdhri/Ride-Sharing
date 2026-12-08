@@ -23,6 +23,7 @@ class RedisTripRepositoryTest {
 
     private LettuceConnectionFactory factory;
     private RedisTripRepository repo;
+    private StringRedisTemplate redis;
 
     @BeforeEach
     void setUp() {
@@ -31,7 +32,7 @@ class RedisTripRepositoryTest {
         cfg.setDatabase(14);
         factory = new LettuceConnectionFactory(cfg);
         factory.afterPropertiesSet();
-        var redis = new StringRedisTemplate(factory);
+        redis = new StringRedisTemplate(factory);
         try {
             redis.getConnectionFactory().getConnection().ping();
         } catch (Exception e) {
@@ -94,6 +95,24 @@ class RedisTripRepositoryTest {
         assertThat(pool.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
         assertThat(won.get()).isEqualTo(1);
         assertThat(repo.findById("t1").orElseThrow().version()).isEqualTo(1);
+    }
+
+    @Test
+    void expiredTripsDropOutOfTheIndexesAndDeletedAccountsLoseTheirs() {
+        repo.save(TripTest.requested());
+        repo.update("t1", t -> t.cancel("RIDER_CANCELLED", Instant.now()));
+        redis.delete(RedisTripRepository.tripKey("t1")); // as if the retention period had passed
+        assertThat(repo.search("r1", null, null, 10)).isEmpty();
+        assertThat(redis.opsForZSet().size("trips:rider:r1")).isZero();
+        assertThat(repo.pruneExpired(Instant.now().plus(RedisTripRepository.DEFAULT_RETENTION).plusSeconds(60))).isEqualTo(1);
+
+        repo.save(new Trip("t2", "r2", TripTest.requested().vehicleType(), TripTest.requested().pickup(),
+                TripTest.requested().dropoff(), TripStatus.REQUESTED, null, PaymentMethod.CASH, "1111", null, null, null,
+                null, null, Instant.now(), Instant.now(), 0));
+        repo.update("t2", t -> t.forgetRider("deleted-1", Instant.now()));
+        repo.dropIndexes("r2");
+        assertThat(repo.search("r2", null, null, 10)).isEmpty();
+        assertThat(repo.search("deleted-1", null, null, 10)).extracting(Trip::id).containsExactly("t2");
     }
 
     @Test
