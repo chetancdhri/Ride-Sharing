@@ -1,21 +1,53 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { MapContainer, TileLayer, useMap, useMapEvents } from 'react-leaflet';
 import type { GeoPoint } from './api';
 import { INDIA_CENTER, INDIA_ZOOM } from './geo';
 import { useLocalStorage } from './hooks';
-import { GOOGLE_KEY, GoogleTiles, useGoogleSession } from './googleTiles';
+import { GOOGLE_KEY, GoogleTiles, forgetGoogleSessions, useGoogleSession } from './googleTiles';
 import { iconSvg } from './Icon';
 
 // CARTO Voyager basemap (OpenStreetMap data): street names, house-level detail and landmarks across India,
 // at retina resolution. With VITE_CARTO_API_KEY (frontend/.env.local, never committed) the keyed endpoint is
 // used; without it the public one, so the app works out of the box.
 // Note: any tile key ends up in the browser bundle and requests; restrict it by domain in the CARTO console.
-const CARTO_KEY = import.meta.env.VITE_CARTO_API_KEY as string | undefined;
+const CARTO_KEY = (import.meta.env.VITE_CARTO_API_KEY as string | undefined)?.trim();
+const CARTO_PUBLIC = 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
 export const TILE_URL = CARTO_KEY
   ? `https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=${encodeURIComponent(CARTO_KEY)}`
-  : 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
+  : CARTO_PUBLIC;
+const CARTO_ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>';
+
+/**
+ * Street maps in order of preference. If one keeps failing (a refused key, quota, a blocked server), the map
+ * moves to the next by itself, so it never stays blank: keyed CARTO, public CARTO, then OpenStreetMap.
+ */
+const STREET_SOURCES = [
+  ...(CARTO_KEY ? [{ id: 'carto-key', url: TILE_URL, subdomains: 'abcd', attribution: CARTO_ATTRIBUTION, native: 19 }] : []),
+  { id: 'carto', url: CARTO_PUBLIC, subdomains: 'abcd', attribution: CARTO_ATTRIBUTION, native: 19 },
+  { id: 'osm', url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', subdomains: 'abc',
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors', native: 19 },
+];
+
+/** Leaflet tile events for a source: after 4 failed tiles and none loaded, the source counts as broken. */
+function useTileHealth(onBroken: (id: string) => void) {
+  const counts = useRef(new Map<string, { ok: number; bad: number; done?: boolean }>());
+  return (id: string) => {
+    const c = () => counts.current.get(id) ?? counts.current.set(id, { ok: 0, bad: 0 }).get(id)!;
+    return {
+      tileload: () => { c().ok++; },
+      tileerror: () => {
+        const x = c();
+        if (++x.bad >= 4 && x.ok === 0 && !x.done) {
+          x.done = true;
+          console.warn(`Map tiles from ${id} are failing; switching to the next map source`);
+          onBroken(id);
+        }
+      },
+    };
+  };
+}
 
 // Satellite: Esri World Imagery (sub-metre aerial/satellite photos for Indian cities), with Esri's road and
 // place-name overlays so streets and localities stay readable. VITE_SATELLITE_TILE_URL overrides the imagery
@@ -41,14 +73,21 @@ export function MapBase({ children, center = INDIA_CENTER, zoom = INDIA_ZOOM, cl
   children?: ReactNode; center?: GeoPoint; zoom?: number; className?: string;
 }) {
   const [style, setStyle] = useMapStyle();
-  const google = useGoogleSession(style === 'satellite' ? 'satellite' : 'roadmap');
-  const useGoogle = GOOGLE_KEY && google !== 'failed';
+  const kind = style === 'satellite' ? 'satellite' : 'roadmap';
+  const google = useGoogleSession(kind);
+  const [broken, setBroken] = useState<Set<string>>(() => new Set());
+  const health = useTileHealth((id) => {
+    if (id.startsWith('google')) forgetGoogleSessions();
+    setBroken((b) => new Set(b).add(id));
+  });
+  const useGoogle = GOOGLE_KEY && google !== 'failed' && !broken.has(`google-${kind}`);
+  const street = useMemo(() => STREET_SOURCES.find((x) => !broken.has(x.id)) ?? STREET_SOURCES[STREET_SOURCES.length - 1], [broken]);
   return (
     <MapContainer center={[center.lat, center.lon]} zoom={zoom} className={`map map-${style} ${className ?? ''}`}
                   zoomControl={false} attributionControl maxZoom={21} minZoom={4}
                   maxBounds={[[2, 60], [40, 105]]} maxBoundsViscosity={0.8}>
       {useGoogle ? (
-        google !== 'loading' && <GoogleTiles kind={style === 'satellite' ? 'satellite' : 'roadmap'} session={google} />
+        google !== 'loading' && <GoogleTiles kind={kind} session={google} eventHandlers={health(`google-${kind}`)} />
       ) : style === 'satellite' ? (
         <>
           {/* Imagery is native to zoom 19 almost everywhere in India; closer zooms enlarge it. */}
@@ -58,13 +97,14 @@ export function MapBase({ children, center = INDIA_CENTER, zoom = INDIA_ZOOM, cl
         </>
       ) : (
         <TileLayer
-          key="streets"
-          url={TILE_URL}
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
-          subdomains="abcd"
-          maxNativeZoom={19}
+          key={street.id}
+          url={street.url}
+          attribution={street.attribution}
+          subdomains={street.subdomains}
+          maxNativeZoom={street.native}
           maxZoom={21}
           detectRetina={false}
+          eventHandlers={health(street.id)}
         />
       )}
       <StyleToggle style={style} onChange={setStyle} />

@@ -14,6 +14,11 @@ interface Session { session: string; expiry: number }
 
 const pending = new Map<Kind, Promise<string>>();
 
+/** Drops cached tile sessions (after Google refused its tiles), so the next visit asks for a fresh one. */
+export function forgetGoogleSessions() {
+  for (const k of ['satellite', 'roadmap']) localStorage.removeItem(`safar.gtiles.${k}`);
+}
+
 /** A tile session for this map style, cached in localStorage (sessions last about two weeks). */
 function tileSession(kind: Kind): Promise<string> {
   const cacheKey = `safar.gtiles.${kind}`;
@@ -26,6 +31,7 @@ function tileSession(kind: Kind): Promise<string> {
     p = fetch(`${API}/v1/createSession?key=${encodeURIComponent(GOOGLE_KEY)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(8000), // a slow or blocked Google never leaves the map empty
       body: JSON.stringify({
         mapType: kind, language: 'en-IN', region: 'IN', scale: 'scaleFactor2x', highDpi: true,
         ...(kind === 'satellite' ? { layerTypes: ['layerRoadmap'] } : {}),
@@ -56,10 +62,13 @@ export function useGoogleSession(kind: Kind) {
   return state;
 }
 
-export function GoogleTiles({ kind, session }: { kind: Kind; session: string }) {
+export function GoogleTiles({ kind, session, eventHandlers }: {
+  kind: Kind; session: string; eventHandlers?: L.LeafletEventHandlerFnMap;
+}) {
   return (
     <>
       <TileLayer
+        eventHandlers={eventHandlers}
         key={`g-${kind}`}
         url={`${API}/v1/2dtiles/{z}/{x}/{y}?session=${encodeURIComponent(session)}&key=${encodeURIComponent(GOOGLE_KEY)}`}
         maxNativeZoom={kind === 'satellite' ? 21 : 22} maxZoom={21} tileSize={256}
