@@ -16,6 +16,7 @@ import { NavCamera, NextTurnBanner, VehicleMarker, useVehicleTrack, type CameraM
 import { Circle } from 'react-leaflet';
 import { NumberPlate, VEHICLES, VehicleArt, vehicle } from '../shared/vehicles';
 import { Icon, Logo } from '../shared/Icon';
+import { DEMO, appUrl } from '../shared/demoMode';
 
 interface Profile {
   id: string; name: string; phone: string; vehicleType: VehicleType; vehicleNumber: string; rating: number;
@@ -44,7 +45,7 @@ function Brand() {
 function OnboardShell({ step, title, sub, children }: { step: number; title: string; sub: string; children: React.ReactNode }) {
   return (
     <div className="d-onboard">
-      <header className="d-top"><Brand /><div className="d-top-spacer" /><a className="btn btn-ghost" href="/">Book a ride instead</a></header>
+      <header className="d-top"><Brand /><div className="d-top-spacer" /><a className="btn btn-ghost" href={appUrl()}>Book a ride instead</a></header>
       <div className="d-onboard-body">
         <div className="d-onboard-main">
           <div className="d-steps" aria-label={`Step ${step} of 2`}>
@@ -451,6 +452,7 @@ function Dashboard({ profile, onLogout, onDeleted }: { profile: Profile; onLogou
             {current.status === 'DRIVER_ASSIGNED' && atPickup && (
               <form className="d-otp" onSubmit={(e) => { e.preventDefault(); void run(() => api.startTrip(current.id, otp)); }}>
                 <label>Ask the rider for their 4-digit OTP</label>
+                {DEMO && current.riderId.startsWith('sim-rider') && <small className="d-muted">Demo: simulated travellers' OTP is 1234</small>}
                 <input className="input input-otp" inputMode="numeric" autoFocus maxLength={4} value={otp} placeholder="0000"
                        onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))} />
                 <button className="btn btn-primary btn-lg btn-block" disabled={busy || otp.length !== 4}>Start ride</button>

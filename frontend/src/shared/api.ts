@@ -1,6 +1,7 @@
 // Typed client for the four services. Paths are relative: the dev server / nginx routes each prefix.
 // Every call carries the signed-in person's login token; a 401 means it expired or was revoked, so sign out.
 import { getSession, signOut, type Session } from './auth';
+import { DEMO } from './demoMode';
 
 export type VehicleType = 'BIKE' | 'AUTO' | 'CAB' | 'SEDAN';
 export type PaymentMethod = 'CASH' | 'UPI';
@@ -98,6 +99,7 @@ const serviceOf = (path: string) =>
 async function http<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
   const token = getSession()?.token;
+  if (DEMO) return demoHttp<T>(path, init, token);
   try {
     res = await fetch(path, {
       ...init,
@@ -120,6 +122,17 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(body?.detail ?? body?.message ?? body?.title ?? body?.error ?? `${res.status} ${res.statusText}`, res.status);
   }
   return body as T;
+}
+
+/** The portfolio demo build answers every call in the browser (src/demo); see README, "Live demo". */
+async function demoHttp<T>(path: string, init: RequestInit | undefined, token: string | undefined): Promise<T> {
+  const { demoRequest } = await import('../demo/server');
+  try {
+    return await demoRequest(path, init, token) as T;
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401 && token && !path.startsWith('/api/v1/auth')) signOut();
+    throw e instanceof ApiError ? e : new ApiError(e instanceof Error ? e.message : String(e), 500);
+  }
 }
 
 const qs = (params: Record<string, string | number | boolean | undefined | null>) =>
@@ -233,6 +246,7 @@ export const api = {
 
   /** Actuator health returns 503 with a body when DOWN, so read the body either way. */
   health: async (svc: ServiceName): Promise<string> => {
+    if (DEMO) return (await http<{ status: string }>(`/svc/${svc}/actuator/health`)).status;
     try {
       const res = await fetch(`/svc/${svc}/actuator/health`);
       const body = await res.json().catch(() => ({}));

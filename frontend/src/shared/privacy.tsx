@@ -4,9 +4,10 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ApiError, api, logOut, type Legal } from './api';
 import { Icon } from './Icon';
+import { appUrl } from './demoMode';
 
-export const TERMS_URL = '/legal/terms.html';
-export const PRIVACY_URL = '/legal/privacy.html';
+export const TERMS_URL = appUrl('legal/terms.html');
+export const PRIVACY_URL = appUrl('legal/privacy.html');
 
 export function TermsCheck({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
   return (

@@ -17,6 +17,7 @@ import { FollowFrame, VehicleMarker } from '../shared/nav';
 import { NumberPlate, VEHICLES, VehicleArt, vehicle } from '../shared/vehicles';
 import { Icon, Logo, type IconName } from '../shared/Icon';
 import { TripStatusPill } from '../shared/ui';
+import { appUrl } from '../shared/demoMode';
 
 type Field = 'pickup' | 'drop';
 const TERMINAL = ['COMPLETED', 'CANCELLED', 'NO_DRIVER_FOUND'];
@@ -52,7 +53,7 @@ function SignIn() {
       <header className="r-top">
         <Brand />
         <div className="r-top-spacer" />
-        <a className="btn btn-ghost" href="/driver/">Drive with Safar<Icon name="arrowRight" size={16} /></a>
+        <a className="btn btn-ghost" href={appUrl('driver/')}>Drive with Safar<Icon name="arrowRight" size={16} /></a>
       </header>
       <div className="r-signin">
         <form className="r-signin-form" onSubmit={submit}>
@@ -113,7 +114,7 @@ function SignIn() {
 }
 
 function Brand() {
-  return <a className="r-brand" href="/"><Logo size={30} /><span>Safar</span></a>;
+  return <a className="r-brand" href={appUrl()}><Logo size={30} /><span>Safar</span></a>;
 }
 
 function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
@@ -251,7 +252,7 @@ function Booking({ me, onSignOut }: { me: Traveller; onSignOut: () => void }) {
         <Brand />
         <span className="r-city"><Icon name="pin" size={15} />{shownPickup?.city ?? 'India'}</span>
         <div className="r-top-spacer" />
-        <a className="btn btn-ghost r-drive" href="/driver/">Drive with Safar</a>
+        <a className="btn btn-ghost r-drive" href={appUrl('driver/')}>Drive with Safar</a>
         <div className="r-user">
           <span className="avatar">{me.name.slice(0, 1).toUpperCase()}</span>
           <span className="r-user-name">{me.name.split(' ')[0]}</span>

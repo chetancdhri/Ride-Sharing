@@ -1,6 +1,7 @@
 // Login sessions. Each app (traveller, partner, admin) keeps its own token in this browser, so one person can try
 // all three side by side. Tokens are signed by trip-service; every service checks them on every request.
 import { useEffect, useState } from 'react';
+import { appPath } from './demoMode';
 
 export type AppRole = 'rider' | 'driver' | 'admin';
 
@@ -15,7 +16,7 @@ export interface Session {
 }
 
 export const appRole = (): AppRole =>
-  location.pathname.startsWith('/driver') ? 'driver' : location.pathname.startsWith('/admin') ? 'admin' : 'rider';
+  appPath().startsWith('/driver') ? 'driver' : appPath().startsWith('/admin') ? 'admin' : 'rider';
 
 const KEY = () => `safar.session.${appRole()}`;
 const EVENT = 'safar:session';

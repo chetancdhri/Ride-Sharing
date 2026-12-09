@@ -11,6 +11,7 @@ import { INDIA_CENTER, INDIA_ZOOM, fmtDate, fmtMoney, fmtTime, geohashBounds, pl
 import { usePoll } from '../shared/hooks';
 import { MovingMarker, useRoute } from '../shared/route';
 import { NumberPlate, VEHICLES, vehicle } from '../shared/vehicles';
+import { DEMO, appUrl } from '../shared/demoMode';
 
 const SERVICES: { name: ServiceName; label: string; breaker?: string; role: string }[] = [
   { name: 'trip', label: 'trip-service', breaker: 'pricing', role: 'Rides API · REST to pricing' },
@@ -46,7 +47,8 @@ function AdminLogin() {
         <div className="a-login-brand"><Logo size={36} /><div><b>Safar</b><span>Operations console</span></div></div>
         <div>
           <h1>Sign in</h1>
-          <p className="muted small">./run.sh prints the admin password when it starts (also saved in ~/.safar/secrets).</p>
+          <p className="muted small">{DEMO ? <>Demo password: <b>demo</b></>
+            : './run.sh prints the admin password when it starts (also saved in ~/.safar/secrets).'}</p>
         </div>
         <label className="field">Admin password
           <input type="password" autoFocus autoComplete="current-password" value={password}
@@ -130,8 +132,8 @@ function Console() {
         </nav>
         <div className="a-nav-group">Apps</div>
         <nav>
-          <a href="/" target="_blank" rel="noreferrer"><Icon name="user" size={17} /><span>Traveller app</span><Icon name="external" size={14} className="a-ext" /></a>
-          <a href="/driver/" target="_blank" rel="noreferrer"><Icon name="car" size={17} /><span>Partner app</span><Icon name="external" size={14} className="a-ext" /></a>
+          <a href={appUrl()} target="_blank" rel="noreferrer"><Icon name="user" size={17} /><span>Traveller app</span><Icon name="external" size={14} className="a-ext" /></a>
+          <a href={appUrl('driver/')} target="_blank" rel="noreferrer"><Icon name="car" size={17} /><span>Partner app</span><Icon name="external" size={14} className="a-ext" /></a>
         </nav>
         <div className="a-nav-foot">
           <a href="#" onClick={(e) => { e.preventDefault(); void logOut(); }}><Icon name="logout" size={17} /><span>Sign out</span></a>

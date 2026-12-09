@@ -1,8 +1,10 @@
 // Fills in who runs this Safar service (operator, address, grievance officer) from the server's settings.
 (async () => {
   let d = {};
+  // The GitHub Pages demo has no server: keep the placeholders.
+  if (location.hostname.endsWith('github.io')) return;
   try {
-    const r = await fetch('/api/v1/legal');
+    const r = await fetch('../api/v1/legal');
     if (r.ok) d = await r.json();
   } catch { /* offline: the placeholders stay */ }
   const text = {

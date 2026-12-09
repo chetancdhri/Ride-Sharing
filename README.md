@@ -8,6 +8,21 @@ Travellers sign in with their mobile number and rate the driver after the ride.
 Like Rapido, Ola and Uber, a booking is **offered to the best nearby driver, who has 20 seconds to accept**; if they
 decline or don't answer, the next driver gets it.
 
+## Live demo
+
+**https://chetancdhri.github.io/ride-sharing/** · partner app [/driver/](https://chetancdhri.github.io/ride-sharing/driver/) ·
+operations console [/admin/](https://chetancdhri.github.io/ride-sharing/admin/) (password `demo`)
+
+The same three apps, built for GitHub Pages with `VITE_DEMO=1`. There is no server behind it, so the backend runs in the
+browser ([`frontend/src/demo`](frontend/src/demo)). It answers the same REST API, plays a dispatcher that offers rides to
+the nearest partner with a 20-second window, and simulates a fleet that drives real roads anywhere in India. Maps, road
+routes (OSRM) and address search (Photon) come from public OpenStreetMap services. Sign in with any Indian mobile number:
+the one-time code is shown on screen. Open the traveller and partner apps in two tabs of the same browser and they play
+together: book a ride as a traveller and accept it as the partner. On its own, the partner app gets requests from
+simulated travellers (OTP `1234`). Data stays in that browser's localStorage. The real system (Spring Boot
+microservices, Kafka, Redis, gRPC) runs with `./run.sh` or deploys with [DEPLOY.md](DEPLOY.md). Every push to `main`
+that changes `frontend/` redeploys the demo ([workflow](.github/workflows/pages.yml)).
+
 **Quick start (macOS Intel or Apple Silicon, or Linux; no Docker or Homebrew needed):**
 ```bash
 ./run.sh          # first run downloads Java, Maven, Node, Redis and Kafka into ~/.safar (about 10 minutes)
