@@ -10,8 +10,8 @@ decline or don't answer, the next driver gets it.
 
 ## Live demo
 
-**https://chetancdhri.github.io/ride-sharing/** · partner app [/driver/](https://chetancdhri.github.io/ride-sharing/driver/) ·
-operations console [/admin/](https://chetancdhri.github.io/ride-sharing/admin/) (password `demo`)
+**https://chetancdhri.github.io/Ride-Sharing/** · partner app [/driver/](https://chetancdhri.github.io/Ride-Sharing/driver/) ·
+operations console [/admin/](https://chetancdhri.github.io/Ride-Sharing/admin/) (password `demo`)
 
 The same three apps, built for GitHub Pages with `VITE_DEMO=1`. There is no server behind it, so the backend runs in the
 browser ([`frontend/src/demo`](frontend/src/demo)). It answers the same REST API, plays a dispatcher that offers rides to
